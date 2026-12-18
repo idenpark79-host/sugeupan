@@ -23,6 +23,11 @@ NUM = [(r"(\d{1,3})\s*일\s*선", "일선"), (r"(\d{1,3})\s*이평", "이평"), 
 res = []
 tot = collections.Counter(); totn = collections.Counter()
 fails = 0
+if os.environ.get("YT_SUBS", "1") == "0" or True:
+    # 자막은 유튜브 봇 차단으로 받을 수 없어 목록만 저장
+    json.dump({"channel": CH, "n": len(ent), "videos": [{"id": e.get("id"), "title": e.get("title"), "dur": e.get("duration"), "views": e.get("view_count")} for e in ent]},
+              open(OUT / "yt_meta.json", "w"), ensure_ascii=False, indent=1)
+    log("목록 저장", len(ent)); sys.exit()
 for i, e in enumerate(ent):
     vid, title = e.get("id"), e.get("title")
     row = {"id": vid, "title": title, "dur": e.get("duration"), "views": e.get("view_count")}
