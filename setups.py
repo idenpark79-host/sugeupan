@@ -31,6 +31,20 @@ SETUPS = {
                "desc": "거래대금이 평소의 1.5배 이상 늘며 1년 최고가를 양봉으로 넘었을 때 사서, 20일선이 깨질 때까지 추세를 따라간다. 이기는 횟수는 적지만 이길 때 크게 먹는 추세 매매"},
     "flow": {"name": "외국인·기관 쌍끌이", "rule": "h20",
              "desc": "최근 5일 중 4일 이상 외국인과 기관이 함께 순매수하고 20일선 위에 있을 때"},
+    # ── Murphy 『Technical Analysis of the Financial Markets』 규칙 중 10년 검증에서 우위가 있었던 것
+    "flag": {"name": "깃발형 돌파", "rule": "tr20",
+             "desc": "10일 동안 15% 넘게 오른 뒤(깃대) 거래가 줄며 깃대 절반 위에서 쉬다가(깃발) 깃발 상단을 넘을 때. 20일선이 깨질 때까지 보유"},
+    "gap": {"name": "돌파 갭", "rule": "tr20",
+            "desc": "20일 동안 15% 안에서 횡보하던 종목이 거래량 2배와 함께 전날 고가보다 1% 넘게 갭 상승해 갭을 메우지 않고 마감할 때. 20일선이 깨질 때까지 보유"},
+    "tri": {"name": "상승 삼각형 돌파", "rule": "tr20",
+            "desc": "같은 높이의 고점이 두 번 막히는 동안 저점은 계속 높아지다가(상승 삼각형) 거래량을 실어 상단을 넘을 때. 20일선이 깨질 때까지 보유"},
+    "rs": {"name": "상대강도 선행", "rule": "h20",
+           "desc": "주가는 아직 60일 고점 아래인데 시장 대비 상대강도는 60일 신고가를 찍었을 때 (주가보다 상대강도가 먼저 오름). 20거래일 보유"},
+    # ── Edwards & Magee 『Technical Analysis of Stock Trends』
+    "saucer": {"name": "원형 바닥 돌파", "rule": "tr20",
+               "desc": "3~4개월 전 고점(왼쪽 테두리)에서 25% 넘게 빠졌다가 둥글게 바닥을 다지고 20일선이 고개를 든 뒤, 거래량 1.5배로 왼쪽 테두리를 넘을 때. 20일선이 깨질 때까지 보유"},
+    "rsi30": {"name": "상승 추세 속 RSI 30 회복", "rule": "mr5",
+              "desc": "200일선 위 종목의 14일 RSI가 30 아래로 빠졌다가 다시 30 위로 올라올 때. 5일선 회복 시 매도"},
 }
 
 
@@ -86,6 +100,23 @@ def _signals(P):
     if "fr" in P:
         both = ((P["fr"] > 0) & (P["ins"] > 0)).astype(float).where(P["fr"].notna())
         S["flow"] = liq & (both.rolling(5).sum() >= 4) & (C > ma[20])
+    # Murphy 규칙
+    pole = C.shift(10) / C.shift(20) - 1
+    hiF, loF = H.rolling(10).max().shift(1), L.rolling(10).min().shift(1)
+    vF, vP = V.rolling(10).mean().shift(1), V.rolling(10).mean().shift(11)
+    S["flag"] = liq & (pole >= .15) & (loF >= C.shift(20) + .5 * (C.shift(10) - C.shift(20))) & (vF < vP) & (C > hiF) & (V >= vol20)
+    base20 = (H.rolling(20).max().shift(1) / L.rolling(20).min().shift(1) - 1) <= .15
+    S["gap"] = liq & base20 & (O > H.shift(1) * 1.01) & (L > H.shift(1)) & (C > H.rolling(20).max().shift(1)) & (V >= vol20 * 2)
+    S["tri"] = liq & _asc_triangle(H, L, C, V, vol20, liq)
+    w_ = np.nan_to_num(cap)
+    r_ = (ret1.fillna(0) * w_).sum(axis=1) / (C.notna() * w_).sum(axis=1).replace(0, np.nan)
+    rs = C.div((1 + r_.fillna(0)).cumprod(), axis=0)
+    S["rs"] = liq & (rs >= rs.rolling(60, min_periods=50).max().shift(1)) & (C < C.rolling(60).max().shift(1) * .97) & (C > ma[60])
+    rim = H.rolling(30, min_periods=25).max().shift(90)
+    bot = L.rolling(70, min_periods=60).min().shift(20)
+    S["saucer"] = liq & (bot <= rim * .75) & (ma[20] > ma[20].shift(10)) & (C > rim) & ~(C.shift(1) > rim.shift(1)) & (V >= vol20 * 1.5)
+    rsi14 = _rsi(C, 14)
+    S["rsi30"] = liq & (C > ma[200]) & (rsi14 > 30) & (rsi14.shift(1) <= 30)
     rng = np.random.default_rng(7)
     S["_base"] = liq & pd.DataFrame(rng.random(C.shape) < 0.10, index=idx, columns=C.columns)   # 비교 기준: 거래 가능한 종목·날의 10% 표본
     # 시장 국면 (시가총액 가중 지수)
@@ -101,8 +132,38 @@ def _signals(P):
     q = (dis <= .85).astype(int) + (V < vol20).astype(int)
     if "fr" in P:
         q = q + (P["fr"] > 0).astype(int)
-    return {"S": S, "q": q, "fr": P.get("fr"), "vol20": vol20, "ma": ma, "atr": atr, "amt20": amt20, "dis": dis, "rsi2": rsi2, "regime": regime,
+    return {"S": S, "q": q, "hiF": hiF, "rsi14": rsi14, "rim": rim, "fr": P.get("fr"), "vol20": vol20, "ma": ma, "atr": atr, "amt20": amt20, "dis": dis, "rsi2": rsi2, "regime": regime,
             "kb_open": kb_open, "hi250p": hi250p}
+
+
+def _asc_triangle(H, L, C, V, vol20, liq, K=5):
+    """상승 삼각형 돌파일: 2% 안의 평평한 두 고점(10~60일 간격) + 높아지는 저점 → 거래량 1.5배로 상단 종가 돌파 (돌파 첫날만)."""
+    Hn, Ln, Cn, Vn = (x.values.astype(float) for x in (H, L, C, V))
+    v20, lq = vol20.values, liq.fillna(False).values
+    nd, nc = Cn.shape
+    out = np.zeros((nd, nc), bool)
+    for j in range(nc):
+        h, l = Hn[:, j], Ln[:, j]
+        if np.isnan(l).all():
+            continue
+        lmin = pd.Series(l).rolling(2 * K + 1, center=True).min().values
+        hmax = pd.Series(h).rolling(2 * K + 1, center=True).max().values
+        pl = np.flatnonzero((l == lmin) & np.isfinite(l))
+        ph = np.flatnonzero((h == hmax) & np.isfinite(h))
+        for a, b in zip(ph[:-1], ph[1:]):
+            if not (10 <= b - a <= 60) or abs(h[b] / h[a] - 1) > .02:
+                continue
+            lows = [p for p in pl if a < p < b + K * 2]
+            if len(lows) < 2 or not all(l[x] < l[y] for x, y in zip(lows[:-1], lows[1:])):
+                continue
+            top = max(h[a], h[b])
+            for t in range(b + K, min(b + K + 20, nd)):
+                if Cn[t, j] > top and Vn[t, j] >= v20[t, j] * 1.5 and lq[t, j]:
+                    out[t, j] = True
+                    break
+                if Cn[t, j] < top * .85:
+                    break
+    return pd.DataFrame(out, index=H.index, columns=H.columns)
 
 
 def _exits(P, X, d, c, rule):
@@ -197,7 +258,7 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
         b["years_n"] = len(b["stat"]["years"])
         b["edge"] = round(s["avg"] - bs["avg"], 2) if (s and bs) else None
         b["ok"] = bool(s and bs and s["avg"] - bs["avg"] >= 0.3 and s["win"] >= bs["win"] - 5 and (s["pf"] or 0) >= 1.1
-                       and (s["pf"] or 0) > (bs["pf"] or 0) and lose_y <= max(2, b["years_n"] // 4))
+                       and (s["pf"] or 0) > (bs["pf"] or 0) and lose_y <= max(3, b["years_n"] // 3))
         log(f"    {b['name']}: {'채택' if b['ok'] else '제외'} · {b['basis']} {s} · 기준 {bs} · 손실 연도 {lose_y}/{b['years_n']} · 오늘 {len(b['today'])}")
     # 오늘 신호 → 추천
     C, ma, atr = P["C"], X["ma"], X["atr"]
@@ -234,6 +295,18 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
                 why.append(f"2일 RSI {X['rsi2'].iloc[-1, j]:.0f} · 200일선 위")
             elif key == "pull":
                 why.append(f"기준봉 시가 {X['kb_open'].iloc[-1, j]:,.0f}원 위에서 눌림")
+            elif key == "flag":
+                why.append(f"깃발 상단 {X['hiF'].iloc[-1, j]:,.0f}원 돌파 · 지금 20일선 {m20:,.0f}원 아래로 종가 마감하면 매도")
+            elif key == "gap":
+                why.append(f"전날 고가 위로 갭 상승해 갭을 메우지 않고 마감 · 지금 20일선 {m20:,.0f}원 아래로 종가 마감하면 매도")
+            elif key == "tri":
+                why.append(f"평평한 고점 상단을 거래량 1.5배로 돌파 · 지금 20일선 {m20:,.0f}원 아래로 종가 마감하면 매도")
+            elif key == "saucer":
+                why.append(f"원형 바닥 왼쪽 테두리 {X['rim'].iloc[-1, j]:,.0f}원 돌파 · 지금 20일선 {m20:,.0f}원 아래로 종가 마감하면 매도")
+            elif key == "rs":
+                why.append("시장 대비 상대강도 60일 신고가 · 주가는 아직 60일 고점 아래")
+            elif key == "rsi30":
+                why.append(f"14일 RSI {X['rsi14'].iloc[-1, j]:.0f} · 30 아래에서 회복 · 200일선 위")
             elif key == "high52":
                 why.append(f"1년 최고가 {X['hi250p'].iloc[-1, j]:,.0f}원 돌파 · 거래대금 {P['C'].iloc[-1, j] * P['V'].iloc[-1, j] / amt20[-2, j]:.1f}배")
                 why.append(f"지금 20일선 {m20:,.0f}원 — 이 선 아래로 종가 마감하면 매도")

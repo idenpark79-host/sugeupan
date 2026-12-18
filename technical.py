@@ -461,6 +461,84 @@ def reference_candle(d: pd.DataFrame) -> dict | None:
             "text": f"{_date(d, i)} 거래량 {cur['vr']:.1f}배 · {pc(cur['c'] / d.Close.values[i - 1] - 1, 1)} 장대양봉 · {st}"}
 
 
+def _load_tech():
+    try:
+        import json
+        from pathlib import Path
+        J = json.loads((Path(__file__).resolve().parent / "research_static" / "techniques.json").read_text(encoding="utf-8"))
+        return {r["k"]: r for r in J["rows"]}
+    except Exception:
+        return {}
+
+
+_TECH = _load_tech()
+
+
+def chart_pattern(d: pd.DataFrame) -> dict | None:
+    """최근 120영업일의 바닥 패턴(이중 바닥·역헤드앤숄더·상승 삼각형)과 깃발형을 찾아 목선과 측정 목표치를 낸다.
+    측정 목표치: 목선 돌파 시 패턴 높이(목선−바닥)만큼 더 오를 수 있다고 보는 고전적 방법 (Murphy, 패턴 측정 기법).
+    돌파 전이면 '형성 중', 최근 10일 안에 돌파했으면 '돌파'."""
+    n = len(d)
+    if n < 140:
+        return None
+    K = 5
+    x = d.iloc[-140:]
+    h, l, c, v = (x[k].values.astype(float) for k in ("High", "Low", "Close", "Volume"))
+    m = len(x)
+    v20 = pd.Series(v).rolling(20, min_periods=15).mean().shift(1).values
+    lmin = pd.Series(l).rolling(2 * K + 1, center=True).min().values
+    hmax = pd.Series(h).rolling(2 * K + 1, center=True).max().values
+    pl = [i for i in np.flatnonzero((l == lmin) & np.isfinite(l)) if i >= m - 120]
+    ph = [i for i in np.flatnonzero((h == hmax) & np.isfinite(h)) if i >= m - 120]
+    cands = []
+
+    def status(neck, after):
+        for t in range(after, m):
+            if c[t] > neck and v[t] >= v20[t] * 1.3:
+                return t
+            if c[t] < neck * .85:
+                return -1
+        return None
+    for a, b in zip(pl[:-1], pl[1:]):
+        if 10 <= b - a <= 60 and abs(l[b] / l[a] - 1) <= .03:
+            mid = float(np.nanmax(h[a:b + 1])); lo = float(min(l[a], l[b]))
+            if mid >= max(l[a], l[b]) * 1.08:
+                cands.append(("이중 바닥", b, mid, lo, status(mid, b + K)))
+    for a, b, e in zip(pl[:-2], pl[1:-1], pl[2:]):
+        if 5 <= b - a <= 40 and 5 <= e - b <= 40 and l[b] <= min(l[a], l[e]) * .95 and abs(l[a] / l[e] - 1) <= .06:
+            neck = float(max(np.nanmax(h[a:b + 1]), np.nanmax(h[b:e + 1])))
+            cands.append(("역헤드앤숄더", e, neck, float(l[b]), status(neck, e + K)))
+    for a, b in zip(ph[:-1], ph[1:]):
+        if 10 <= b - a <= 60 and abs(h[b] / h[a] - 1) <= .02:
+            lows = [p for p in pl if a < p < b + 2 * K]
+            if len(lows) >= 2 and all(l[i] < l[j] for i, j in zip(lows[:-1], lows[1:])):
+                top = float(max(h[a], h[b]))
+                cands.append(("상승 삼각형", b, top, float(np.nanmin(l[a:b + 1])), status(top, b + K)))
+    # 깃발형: 10일 +15% 깃대 뒤 10일 횡보(깃대의 절반 이상 되돌리지 않음, 거래 감소)
+    if m > 21:
+        p0, p1 = c[-21], c[-11]
+        hiF, loF = float(h[-10:].max()), float(l[-10:].min())
+        if p1 / p0 - 1 >= .15 and loF >= p0 + .5 * (p1 - p0) and v[-10:].mean() < v[-20:-10].mean():
+            cands.append(("깃발형", m - 1, hiF, hiF - (p1 - p0), None if c[-1] <= hiF else m - 1))
+    cands = [z for z in cands if z[4] != -1 and ((z[4] is None and z[1] >= m - 40) or (z[4] is not None and z[4] >= m - 10))]
+    if not cands:
+        return None
+    nm, end, neck, lo, brk = max(cands, key=lambda z: z[1])
+    tgt = neck + (neck - lo)
+    cur = float(c[-1])
+    st = "돌파" if brk is not None else "형성 중"
+    if brk is not None:
+        txt = f"{nm} 목선 {wr(neck)}원 돌파({_date(x, brk)}) · 측정 목표 {wr(tgt)}원 ({pc(tgt / cur - 1, 0)}) · 목선 아래로 다시 밀리면 실패 신호"
+    else:
+        txt = f"{nm} 형성 중 · 목선 {wr(neck)}원 ({pc(neck / cur - 1, 0)}) 거래량 동반 종가 돌파 시 측정 목표 {wr(tgt)}원 ({pc(tgt / cur - 1, 0)})"
+    ev = _TECH.get({"이중 바닥": "m_dbl_bottom", "역헤드앤숄더": "m_inv_hs", "상승 삼각형": "m_asc_tri", "깃발형": "m_flag"}[nm])
+    if ev:
+        x_ = ev["tr20"]
+        txt += f" · 10년 검증: 돌파 뒤 20일선 이탈까지 평균 {pc(x_['avg'] / 100, 2)} (무작위 {pc(x_['base'] / 100, 2)}){'' if ev['ok'] else ', 우위 없음'}"
+    return {"name": nm, "state": st, "neck": rt(neck), "target": rt(tgt), "low": rt(lo),
+            "brk": _ds(x, brk) if brk is not None else None, "text": txt}
+
+
 def force_price(d: pd.DataFrame) -> dict | None:
     """세력가: 최근 120영업일 안에서 거래량이 20일 평균의 5배 이상 터진 마지막 봉의 평균 체결가 (고가+저가+종가)/3.
     큰 물량이 이 가격대에서 손바뀜했다는 뜻이라, 이 가격 위에서는 지지, 아래로 깨지면 손절 물량이 나오기 쉬운 자리로 본다."""
@@ -598,6 +676,7 @@ def report(d: pd.DataFrame) -> dict:
     dg = diagonal(d)
     bc = reference_candle(d)
     fpx = force_price(d)
+    cpat = chart_pattern(d)
     ex = extras(d)
     ext = [(p, nm) for p, nm, _ in dg["levels"]] + ex["levels"]
     if fpx:
@@ -651,6 +730,8 @@ def report(d: pd.DataFrame) -> dict:
         if any(w in t_ for w in ("돌파", "이탈", "근접", "테스트")):
             summ.insert(1, t_)
             break
+    if cpat:
+        summ.insert(1, cpat["text"])
     if bc and bc["ago"] <= 40:
         summ.append(f"기준봉 {bc['text']}")
     if any(k in vol for k in ("조정 중", "바닥권", "수급 유입")):
@@ -661,6 +742,10 @@ def report(d: pd.DataFrame) -> dict:
     if R:
         nxt = R[1] if len(R) > 1 else None
         up = f"{won(R[0][0])}원({R[0][1]}) 종가 돌파 시 " + (f"{won(nxt[0])}원({nxt[1]})까지 {pc(nxt[0] / c - 1, 0)} 여력" if nxt else "추가 상승 여력 확대")
+    if cpat and cpat["state"] == "형성 중" and cpat["neck"] > c:
+        up = f"{won(cpat['neck'])}원({cpat['name']} 목선) 거래량 동반 종가 돌파 시 측정 목표 {won(cpat['target'])}원까지 {pc(cpat['target'] / c - 1, 0)} 여력"
+    elif cpat and cpat["state"] == "돌파" and cpat["target"] > c:
+        up = f"{cpat['name']} 돌파 진행 · 측정 목표 {won(cpat['target'])}원까지 {pc(cpat['target'] / c - 1, 0)} 여력 · {won(cpat['neck'])}원(목선) 지지 유지가 조건"
     if S:
         nxt = S[1] if len(S) > 1 else None
         dn = f"{won(S[0][0])}원({S[0][1]}) 이탈 시 " + (f"{won(nxt[0])}원({nxt[1]})까지 {pc(nxt[0] / c - 1, 0)} 추가 하락 가능" if nxt else "하단 지지 약화")
@@ -695,11 +780,13 @@ def report(d: pd.DataFrame) -> dict:
         rows.append(["기준봉", bc["text"]])
     if fpx:
         rows.append(["세력가", fpx["text"]])
+    if cpat:
+        rows.append(["패턴", cpat["text"]])
     rows += ex["rows"]
     if abs(ex["streak"]) >= 3:
         vol += f" · {abs(ex['streak'])}일 연속 {'상승' if ex['streak'] > 0 else '하락'}"
     rows += [["거래량", vol], ["캔들", cdl], ["보조지표", osc + (" · " + ex["ind"] if ex["ind"] else "")]]
     return {"head": head, "phase": ph, "summary": summ[:4], "up": up, "down": dn, "plan": plan, "rows": rows,
-            "tl": dg["lines"], "base": bc, "fp": fpx, "ov": ex["ov"],
+            "tl": dg["lines"], "base": bc, "fp": fpx, "pat": cpat, "ov": ex["ov"],
             "fib": fib, "vp": {"bins": vp.get("bins"), "above": vp.get("above"), "below": vp.get("below"), "poc": vp.get("poc")} if vp else None,
             "support": S, "resist": R}
