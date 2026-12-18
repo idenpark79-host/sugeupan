@@ -693,7 +693,12 @@ def build_rec(rt: dict | None, lst, src, prices: dict, demo: bool, sx: dict | No
                 p["op"] = {k: op[k] for k in ("lv", "lab", "score", "theme")}
     asof = (rt or {}).get("meta", {}).get("asof") or (sx or {}).get("asof")
     # 이전 방식(스윙·중장기 점수 상위)은 하락장에서 무너져 매매 기법 기반 추천(sx)으로 교체 — h는 비워 둠
-    dump("rec.json", {"ok": True, "asof": asof, "h": {}, "sx": sx, "market": mkt})
+    tech = None
+    try:                                   # 차트 강의 기법 10년 검증 (tools/cp_research.py 결과 요약)
+        tech = json.loads((ROOT / "research_static" / "techniques.json").read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    dump("rec.json", {"ok": True, "asof": asof, "h": {}, "sx": sx, "market": mkt, "tech": tech})
     day = pd.Timestamp(src.day).strftime("%Y-%m-%d")
     path = (OUT / "_track_demo.csv") if (demo or src.sample_flow) else (ROOT / "track" / "picks.csv")
     tr = track.load(path)
@@ -719,7 +724,7 @@ def build_rec(rt: dict | None, lst, src, prices: dict, demo: bool, sx: dict | No
                 s_ = b["stat"]["now"] if b["basis"] == "now" else b["stat"]["all"]
                 L.append({**p, "prob": (s_ or {}).get("win", 0) / 100, "exp": (s_ or {}).get("avg", 0) / 100, "grade": p["setup"],
                           "target": p["target"] or p["close"] * 1.2})
-            tr = track.add_today(tr, day, L, h=min(hh, 20), n=20)
+            tr = track.add_today(tr, day, L, h=hh, n=20)
     if not (demo or src.sample_flow):
         path.parent.mkdir(exist_ok=True)
         tr.to_csv(path, index=False)

@@ -42,6 +42,15 @@ def add_today(tr: pd.DataFrame, date: str, picks: list, h: int, n: int = 10) -> 
     return _obj(pd.concat([tr, pd.DataFrame(rows, columns=COLS)], ignore_index=True))
 
 
+def _rule_of(src):
+    try:
+        import setups
+        sx = setups.SETUPS.get(str(src))
+        return setups.RULES[sx["rule"]] if sx else None
+    except Exception:
+        return None
+
+
 def update(tr: pd.DataFrame, prices: dict, cost: float = 0.0025) -> pd.DataFrame:
     tr = _obj(tr.copy())
     for i, r in tr[tr.status == "open"].iterrows():
@@ -57,7 +66,27 @@ def update(tr: pd.DataFrame, prices: dict, cost: float = 0.0025) -> pd.DataFrame
             continue
         tr.at[i, "entry"] = entry
         done = None
-        for k, (t, row) in enumerate(after.iloc[:H].iterrows(), 1):
+        rule = _rule_of(r.src)
+        if rule:                                   # 매매 기법 추천: 백테스트와 같은 규칙(종가 기준 손절·이평선 청산, 다음 날 시가 매도)
+            kind, hmax = rule[0], rule[1]
+            cl = df.Close.astype(float)
+            mav = {"ma5": cl.rolling(5).mean(), "ma10": cl.rolling(10).mean(), "ma20": cl.rolling(20).mean()}.get(kind)
+            seq = after.iloc[:hmax]
+            for k, (t, row) in enumerate(seq.iterrows(), 1):
+                hit_s = row.Close <= r.stop
+                hit_t = False
+                if mav is not None and pd.notna(mav.get(t)):
+                    hit_t = row.Close > mav[t] if kind == "ma5" else row.Close < mav[t]
+                if hit_s or hit_t:
+                    nxt = after.iloc[k] if k < len(after) else None
+                    if nxt is None:
+                        break                      # 다음 날 시가가 아직 없음 → 진행 중
+                    done = (after.index[k], float(nxt.Open), k + 1)
+                    break
+            if done is None and len(after) >= hmax:
+                done = (after.index[hmax - 1], float(after.Close.iloc[hmax - 1]), hmax)
+            H = hmax
+        for k, (t, row) in enumerate(after.iloc[:H].iterrows() if not rule else [], 1):
             if row.Low <= r.stop:
                 done = (t, min(row.Open, r.stop) if k > 1 else min(entry, r.stop), k)
                 break

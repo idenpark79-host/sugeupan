@@ -1689,10 +1689,21 @@ function sxBook(X) {
     <div class="card-b flush"><div class="scroll"><table class="tbl"><thead><tr><th class="l">기법</th><th>한 번 매매 평균</th><th class="hide-m">100번 중 수익</th><th>무작위 대비</th><th class="hide-m">플러스 연도</th><th>오늘</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="note" style="padding:10px 16px 14px">신호가 뜬 다음 날 시가에 사서 기법별 매도 규칙대로 판 결과이며 거래비용 0.3%를 뺐습니다. 손절은 단기 기법 −10%, 20일 보유 기법 −15%를 넘지 않게 잡았습니다. 무작위 대비는 같은 종목군에서 아무 날이나 사서 같은 규칙으로 판 경우와의 평균 차이입니다. 평균이 0.3%p 이상 높고, 수익 비율도 높고, 손실 연도가 적은 기법만 사용합니다.</p></div></section>`;
 }
+function techCard(T) {
+  if (!T?.rows?.length) return "";
+  const cell = (x, b) => `<b class="${cls(x.avg)}">${pct(x.avg)}</b><div class="lbl">${n(x.win, 0)}번 수익 · 무작위 ${pct(b.avg)}</div>`;
+  const R = T.rows.slice().sort((a, b) => (b.ok - a.ok) || (Math.max(b.h20.edge, b.tr20.edge, b.mr5.edge) - Math.max(a.h20.edge, a.tr20.edge, a.mr5.edge)));
+  return `<section class="card mt sxb"><div class="card-h"><h2>차트 강의 기법, 실제로 통했나 <small>${esc(T.period)} · 한 번 매매 평균</small></h2></div>
+    <div class="card-b flush"><div class="scroll"><table class="tbl"><thead><tr><th class="l">기법</th><th>5일선 회복 시 매도</th><th>20일 보유</th><th>20일선 이탈까지</th><th>판정</th></tr></thead><tbody>
+    ${R.map(r => `<tr><td class="l"><b>${esc(r.name)}</b><small>${esc(r.desc)}</small></td><td class="num">${cell(r.mr5, T.base.mr5)}</td><td class="num">${cell(r.h20, T.base.h20)}</td><td class="num">${cell(r.tr20, T.base.tr20)}</td>
+      <td class="num">${r.ok ? `<b class="okc">우위</b><div class="lbl">${{ mr5: "5일선 회복", h20: "20일 보유", tr20: "20일선 이탈" }[r.best]}</div>` : `<span class="noc">우위 없음</span>`}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="note" style="padding:10px 16px 14px">유튜브 차트 강의에서 자주 다루는 기법을 같은 규칙으로 옮겨 10년치 실제 주가로 시험한 결과입니다. 셀의 위 숫자는 한 번 매매 평균 수익, 아래는 100번 중 수익 마감 횟수와 같은 매도 규칙으로 아무 날이나 샀을 때의 평균입니다. 판정은 무작위보다 평균 0.3%p 이상 높고 10년 중 손실 연도가 3년 이하인 매도 규칙이 있는지로 했습니다. ${esc(T.note)} 우위 있는 기법만 위 추천에 씁니다.</p></div></section>`;
+}
 function sxCard(p, X, i) {
   const s = S.by[p.code] || {}, b = X.book[p.setup], st_ = sxStat(b), bs = b.base;
   const two = p.target2 != null;
-  const rr = rrBar({ stop: p.stop, close: p.close, target: two ? p.target2 : p.target, t1: two ? p.target : null, stpPct: p.stop_pct,
+  const rr = p.target == null ? `<div class="rrb"><div class="lab num"><span><small>손절</small><b class="down">${n(p.stop)}</b><small>${pct(p.stop_pct, 1)}</small></span><span class="c"><small>기준</small><b>${n(p.close)}</b></span><span class="r"><small>목표</small><b>추세 끝까지</b><small>20일선 이탈 시 매도</small></span></div></div>` : rrBar({ stop: p.stop, close: p.close, target: two ? p.target2 : p.target, t1: two ? p.target : null, stpPct: p.stop_pct,
     tgtPct: two ? (p.target2 / p.close - 1) * 100 : p.target_pct, t1Pct: p.target_pct });
   return `<article class="pk" data-pc="${p.code}">
     <div class="pk-h"><div class="pk-n">${i != null ? `<span class="rk num">${i + 1}</span>` : ""}<a href="#stock-${p.code}"><b>${esc(p.name)}</b></a><span class="sx-chip">${esc(b.name)}</span></div>
@@ -1711,6 +1722,7 @@ VIEWS.ai = function () {
     ${mLamp()}
     <div id="apicks">${X.picks.length ? `<div class="pk-grid">${X.picks.map((p, i) => sxCard(p, X, i)).join("")}</div>` : `<div class="card empty">오늘은 지금 국면에서 검증된 기법의 매수 신호가 뜬 종목이 없습니다.</div>`}</div>
     ${sxBook(X)}
+    ${techCard(S.rec.tech)}
     <p class="note mt">과거 성적이 미래 수익을 보장하지 않습니다. 한 종목에 몰기보다 여러 신호에 나눠 담고, 손절 규칙을 지키는 것이 과거 성적에 가깝습니다. 투자 판단과 책임은 본인에게 있습니다.</p>`);
   rtBind($("#apicks"));
 };
@@ -1762,7 +1774,7 @@ VIEWS.hist = function () {
   if (!T?.dates?.length) { page(`<div class="ph"><div><h1>추천 이력</h1></div></div><div class="card empty">아직 기록된 추천이 없습니다.</div>`); return; }
   st.hH ||= 20;
   const v = page(`<div class="ph"><div><h1>추천 이력</h1><p>날짜별로 추천했던 종목이 그 뒤 실제로 어떻게 움직였는지 보여줍니다. 수익률은 추천일 종가 기준입니다.</p></div>
-      <div class="controls">${seg("hh", [[10, "반등 기법 · 최대 10일"], [20, "1개월"], [60, "3개월(이전 방식)"]], st.hH)}</div></div>
+      <div class="controls">${seg("hh", [[10, "반등 기법 · 최대 10일"], [20, "20일 보유"], [60, "추세 기법 · 최대 60일"]], st.hH)}</div></div>
     <section class="card"><div class="card-h"><h2>날짜별 성과</h2><span class="lbl">날짜를 누르면 종목별로 볼 수 있어요</span></div><div class="card-b flush"><div class="scroll" id="hdates"></div></div></section>
     <section class="card mt" id="hday"></section>`);
   const rowsOf = (d, H) => (T.rows[d] || []).filter(r => r[2] === H);
@@ -2836,7 +2848,7 @@ VIEWS.pf = async function () {
 };
 
 /* ── 지표 계산 ── */
-const OC = { fc: "#7C3AED", sup: "#0891B2", res: "#D946EF", tl: "#A16207", base: "#0F766E", fib: "#64748B", gap: "#94A3B8" };   // 분석선마다 다른 색
+const OC = { fc: "#7C3AED", sup: "#0891B2", res: "#D946EF", tl: "#A16207", base: "#0F766E", fp: "#B45309", fib: "#64748B", gap: "#94A3B8" };   // 분석선마다 다른 색
 const IND = {
   over: [["ma5", "5일선", "#9AA3B2"], ["ma10", "10일선", "#C084FC"], ["ma20", "20일선", "#E08A00"], ["ma60", "60일선", "#12A150"], ["ma120", "120일선", "#7A5AF8"], ["ma240", "240일선", "#64748B"], ["vwap", "120일 평단가", "#0F766E"],
     ["bb", "볼린저밴드", "#8C96A6"], ["env", "엔벨로프", "#B45309"], ["ichi", "일목균형표", "#0EA5A4"], ["sar", "파라볼릭 SAR", "#DB2777"], ["bt", "과거 추천 매매", "#1C2B4D"]],
@@ -2902,7 +2914,7 @@ function stockBtCard(code) {
     <p class="note" style="padding:8px 16px 12px">차트에서 ‘과거 추천 매매’ 선택 시 매수·청산 시점 표시</p>`);
 }
 const TA_GRP = [["추세·국면", ["추세", "국면", "일목균형표", "장기 이평"]], ["가격대", ["지지", "저항", "매물대", "피보나치", "120일 평단가", "엔벨로프", "미체결 갭"]],
-  ["빗각·기준봉", ["빗각", "기준봉"]], ["거래량·캔들·지표", ["거래량", "거래량 이력", "상·하한가", "캔들", "보조지표"]]];
+  ["빗각·기준봉", ["빗각", "기준봉", "세력가"]], ["거래량·캔들·지표", ["거래량", "거래량 이력", "상·하한가", "캔들", "보조지표"]]];
 function taRows(rows, only, rest = true) {
   const m = new Map(rows), used = new Set(TA_GRP.flatMap(([g, ks]) => only && !only.includes(g) ? ks : []));
   const body = TA_GRP.filter(([g]) => !only || only.includes(g)).map(([g, ks]) => { const r = ks.filter(k => m.has(k)); r.forEach(k => used.add(k));
@@ -3061,12 +3073,13 @@ async function vStock(code) {
   const BT = S.bt?.byStock?.["20"]?.[code];
   if (BT && store.get("btm", true)) on.add("bt");
   sigMeta();
-  const TA = d.view?.ta, onA = new Set(store.get("ta2", ["fc", "tl", "sup", "res", "vp"]));
+  const TA = d.view?.ta, onA = new Set(store.get("ta2", ["fc", "tl", "sup", "res", "vp", "fp"]));
+  if (!store.get("ta5")) { onA.add("fp"); store.set("ta5", 1); store.set("ta2", [...onA]); }
   if (!store.get("ta4")) { if (onA.delete("sr")) { onA.add("sup"); onA.add("res"); } ["sig", "sw"].forEach(k => onA.delete(k)); onA.add("tl"); onA.add("fc"); store.set("ta4", 1); store.set("ta2", [...onA]); }
   const FH = d.op?.fh, FC = FH || d.op?.fc;
   st.fcH ||= 20;
-  const TAK0 = [["tl", "빗각", OC.tl], ["fc", "예상 범위", OC.fc], ["sup", "지지", OC.sup], ["res", "저항", OC.res], ["vp", "매물대", "#94A3B8"], ["gap", "갭", OC.gap], ["base", "기준봉", OC.base], ["fib", "피보나치", OC.fib]]
-    .filter(([k]) => (k === "fc" ? FC : TA) && (k !== "sup" || TA.support?.length) && (k !== "res" || TA.resist?.length) && (k !== "fib" || TA.fib) && (k !== "vp" || TA.vp?.bins) && (k !== "tl" || TA.tl?.length) && (k !== "base" || TA.base)
+  const TAK0 = [["tl", "빗각", OC.tl], ["fc", "예상 범위", OC.fc], ["sup", "지지", OC.sup], ["res", "저항", OC.res], ["vp", "매물대", "#94A3B8"], ["gap", "갭", OC.gap], ["base", "기준봉", OC.base], ["fp", "세력가", OC.fp], ["fib", "피보나치", OC.fib]]
+    .filter(([k]) => (k === "fc" ? FC : TA) && (k !== "sup" || TA.support?.length) && (k !== "res" || TA.resist?.length) && (k !== "fib" || TA.fib) && (k !== "vp" || TA.vp?.bins) && (k !== "tl" || TA.tl?.length) && (k !== "base" || TA.base) && (k !== "fp" || TA.fp)
       && (k !== "gap" || TA.ov?.gaps?.length) && (k !== "sig" || d.sigs?.length));
   const DAILY_ONLY = new Set(["fc", "sig", "tl", "sw", "bt", "vwap", "gap"]);
   const unit = () => ({ d: "일", w: "주", m: "개월" })[st.tf || "d"];
@@ -3166,6 +3179,11 @@ async function vStock(code) {
         [[B2.h, "기준봉 고가"], [B2.m, "기준봉 중심"], [B2.o, "기준봉 시가"]].forEach(([p, t]) => cs.createPriceLine({ price: p, color: cb, lineWidth: 1, lineStyle: t === "기준봉 중심" ? 0 : 2, axisLabelVisible: true, title: "" }));
         lg(cb, `기준봉(${dt(B2.d.slice(5))}) 고가 ${n(B2.h)} · 중심 ${n(B2.m)} · 시가 ${n(B2.o)}`);
         if (have.has(B2.d)) mk.push({ time: B2.d, position: "aboveBar", color: cb, shape: "square", text: "" });
+      }
+      if (onA2.has("fp") && TA.fp) {
+        cs.createPriceLine({ price: TA.fp.p, color: OC.fp, lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: "" });
+        lg(OC.fp, `세력가(${dt(TA.fp.d.slice(5))} 거래량 ${TA.fp.vr}배 봉의 평균가)`, TA.fp.p);
+        if (have.has(TA.fp.d)) mk.push({ time: TA.fp.d, position: "belowBar", color: OC.fp, shape: "square", text: "" });
       }
       if (onA2.has("fib") && TA.fib) { TA.fib.levels.forEach(([r, p]) => cs.createPriceLine({ price: p, color: OC.fib, lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: "" }));
         lg(OC.fib, "피보나치 " + TA.fib.levels.filter(([r]) => [0.382, 0.5, 0.618].includes(r)).map(([r, p]) => `${(r * 100).toFixed(1)}% ${n(p)}`).join(" · ")); }

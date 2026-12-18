@@ -16,6 +16,7 @@ RULES = {
     "mr5": ("ma5", 10, 3.0, 0.10, "종가가 5일선 위로 올라오면 다음 날 시가 매도 · 최대 10거래일"),
     "h20": ("hold", 20, 3.0, 0.15, "20거래일 보유 후 매도"),
     "tr10": ("ma10", 30, 2.5, 0.15, "종가가 10일선 아래로 내려가면 다음 날 시가 매도 · 최대 30거래일"),
+    "tr20": ("ma20", 60, 3.0, 0.15, "종가가 20일선 아래로 내려가면 다음 날 시가 매도 · 최대 60거래일 (추세 끝까지 보유)"),
 }
 
 # 기법: 이름, 설명, 청산 규칙, 순위 키(작을수록 우선이면 음수)
@@ -26,8 +27,8 @@ SETUPS = {
              "desc": "200일선 위 상승 추세 종목이 2일 RSI 10 아래로 급락했을 때 사서 5일선 회복 시 판다"},
     "pull": {"name": "기준봉 눌림목", "rule": "mr5",
              "desc": "최근 10일 안에 거래량 3배 장대양봉(기준봉)이 나온 뒤, 기준봉 시가 위에서 거래가 줄며 5일선 아래로 눌렸을 때"},
-    "high52": {"name": "52주 신고가 돌파", "rule": "h20",
-               "desc": "거래대금이 평소의 1.5배 이상 늘며 1년 최고가를 양봉으로 넘었을 때 사서 20거래일 보유"},
+    "high52": {"name": "52주 신고가 돌파", "rule": "tr20",
+               "desc": "거래대금이 평소의 1.5배 이상 늘며 1년 최고가를 양봉으로 넘었을 때 사서, 20일선이 깨질 때까지 추세를 따라간다. 이기는 횟수는 적지만 이길 때 크게 먹는 추세 매매"},
     "flow": {"name": "외국인·기관 쌍끌이", "rule": "h20",
              "desc": "최근 5일 중 4일 이상 외국인과 기관이 함께 순매수하고 20일선 위에 있을 때"},
 }
@@ -120,6 +121,8 @@ def _exits(P, X, d, c, rule):
         ht = cl > X["ma"][5].values[w, c[:, None]]
     elif kind == "ma10":
         ht = cl < X["ma"][10].values[w, c[:, None]]
+    elif kind == "ma20":
+        ht = cl < X["ma"][20].values[w, c[:, None]]
     else:
         ht = np.zeros_like(hs)
     B = hmax + 1
@@ -193,8 +196,8 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
         b["lose_years"] = lose_y
         b["years_n"] = len(b["stat"]["years"])
         b["edge"] = round(s["avg"] - bs["avg"], 2) if (s and bs) else None
-        b["ok"] = bool(s and bs and s["avg"] - bs["avg"] >= 0.3 and s["win"] >= bs["win"] and (s["pf"] or 0) >= 1.1
-                       and lose_y <= max(2, b["years_n"] // 4))
+        b["ok"] = bool(s and bs and s["avg"] - bs["avg"] >= 0.3 and s["win"] >= bs["win"] - 5 and (s["pf"] or 0) >= 1.1
+                       and (s["pf"] or 0) > (bs["pf"] or 0) and lose_y <= max(2, b["years_n"] // 4))
         log(f"    {b['name']}: {'채택' if b['ok'] else '제외'} · {b['basis']} {s} · 기준 {bs} · 손실 연도 {lose_y}/{b['years_n']} · 오늘 {len(b['today'])}")
     # 오늘 신호 → 추천
     C, ma, atr = P["C"], X["ma"], X["atr"]
@@ -216,7 +219,7 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
                 t2, t2lab = (m20, "20일선") if m20 > tgt * 1.01 else (None, None)
             elif kind == "hold":
                 tgt, tlab, t2, t2lab = px + 2 * a, "ATR 2배", None, None
-            else:
+            else:                               # 추세 추종: 목표 없이 이동평균선 이탈까지 보유
                 tgt, tlab, t2, t2lab = None, None, None, None
             why = []
             if key == "dip":
@@ -232,7 +235,8 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
             elif key == "pull":
                 why.append(f"기준봉 시가 {X['kb_open'].iloc[-1, j]:,.0f}원 위에서 눌림")
             elif key == "high52":
-                why.append(f"1년 최고가 {X['hi250p'].iloc[-1, j]:,.0f}원 돌파")
+                why.append(f"1년 최고가 {X['hi250p'].iloc[-1, j]:,.0f}원 돌파 · 거래대금 {P['C'].iloc[-1, j] * P['V'].iloc[-1, j] / amt20[-2, j]:.1f}배")
+                why.append(f"지금 20일선 {m20:,.0f}원 — 이 선 아래로 종가 마감하면 매도")
             op = (ops or {}).get(code) or {}
             score = op.get("score")
             cand.append({"code": code, "name": names.get(code, code), "setup": key, "close": round(px, 2),

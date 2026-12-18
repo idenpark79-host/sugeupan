@@ -461,6 +461,31 @@ def reference_candle(d: pd.DataFrame) -> dict | None:
             "text": f"{_date(d, i)} 거래량 {cur['vr']:.1f}배 · {pc(cur['c'] / d.Close.values[i - 1] - 1, 1)} 장대양봉 · {st}"}
 
 
+def force_price(d: pd.DataFrame) -> dict | None:
+    """세력가: 최근 120영업일 안에서 거래량이 20일 평균의 5배 이상 터진 마지막 봉의 평균 체결가 (고가+저가+종가)/3.
+    큰 물량이 이 가격대에서 손바뀜했다는 뜻이라, 이 가격 위에서는 지지, 아래로 깨지면 손절 물량이 나오기 쉬운 자리로 본다."""
+    x = d.iloc[-140:]
+    v = x.Volume.astype(float)
+    v20 = v.rolling(20, min_periods=15).mean().shift(1)
+    big = (v >= v20 * 5) & (x.Close * v >= 3e9)
+    idx = np.flatnonzero(big.values[-120:])
+    if not len(idx):
+        return None
+    i = len(x) - 120 + int(idx[-1])
+    r = x.iloc[i]
+    fp = float((r.High + r.Low + r.Close) / 3)
+    c = float(d.Close.iloc[-1])
+    ago = len(x) - 1 - i
+    if c >= fp * 1.02:
+        st = f"현재가가 세력가 위 {pc(c / fp - 1, 1)} · 지지 구간"
+    elif c >= fp * 0.98:
+        st = "현재가가 세력가 부근 · 지지 여부 확인 구간"
+    else:
+        st = f"세력가 아래 {pc(c / fp - 1, 1)} · 회복 전까지 저항"
+    return {"d": _ds(x, i), "p": round(fp, 2), "vr": round(float(r.Volume / v20.iloc[i]), 1), "ago": ago,
+            "text": f"{_date(x, i)} 거래량 {float(r.Volume / v20.iloc[i]):.1f}배 · 평균가 {wr(fp)}원 · {st}"}
+
+
 # ── 일목균형표·장기선·평단가·엔벨로프·갭·상한가·거래량 이력 ───────────
 def extras(d: pd.DataFrame) -> dict:
     import patterns as P
@@ -572,8 +597,11 @@ def report(d: pd.DataFrame) -> dict:
     fib = fibonacci(d, sw, ph)
     dg = diagonal(d)
     bc = reference_candle(d)
+    fpx = force_price(d)
     ex = extras(d)
     ext = [(p, nm) for p, nm, _ in dg["levels"]] + ex["levels"]
+    if fpx:
+        ext.append((fpx["p"], "세력가"))
     if bc:
         ext += [(bc["h"], "기준봉 고가"), (bc["m"], "기준봉 중심값"), (bc["o"], "기준봉 시가")]
     lv = key_levels(d, fib, vp, sw, ext)
@@ -665,11 +693,13 @@ def report(d: pd.DataFrame) -> dict:
         rows.append(["빗각", " / ".join(dg["text"])])
     if bc:
         rows.append(["기준봉", bc["text"]])
+    if fpx:
+        rows.append(["세력가", fpx["text"]])
     rows += ex["rows"]
     if abs(ex["streak"]) >= 3:
         vol += f" · {abs(ex['streak'])}일 연속 {'상승' if ex['streak'] > 0 else '하락'}"
     rows += [["거래량", vol], ["캔들", cdl], ["보조지표", osc + (" · " + ex["ind"] if ex["ind"] else "")]]
     return {"head": head, "phase": ph, "summary": summ[:4], "up": up, "down": dn, "plan": plan, "rows": rows,
-            "tl": dg["lines"], "base": bc, "ov": ex["ov"],
+            "tl": dg["lines"], "base": bc, "fp": fpx, "ov": ex["ov"],
             "fib": fib, "vp": {"bins": vp.get("bins"), "above": vp.get("above"), "below": vp.get("below"), "poc": vp.get("poc")} if vp else None,
             "support": S, "resist": R}
