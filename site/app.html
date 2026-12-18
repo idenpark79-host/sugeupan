@@ -1594,7 +1594,8 @@ function mLamp() {
     "혼조": "지수가 20일선과 60일선 사이를 오가는 구간입니다. 국면에 맞는 기법만 골라 씁니다." }[lab] || "";
   return `<section class="card lamp ${lab === "상승장" ? "on" : "off"}"><div class="card-h"><h2>지금 시장 <small>${esc(lab)}${M?.since ? ` · ${dt(M.since)}부터` : ""}</small></h2></div>
     ${M?.lamps ? `<div class="card-b flush"><table class="tbl"><tbody>${M.lamps.map(([t, ok, x]) => `<tr><td class="l" style="white-space:normal">${esc(t)}</td><td class="num lbl">${esc(x)}</td><td class="num" style="width:64px"><b class="${ok ? "okc" : "noc"}">${ok ? "충족" : "미충족"}</b></td></tr>`).join("")}</tbody></table></div>` : ""}
-    <p class="note" style="padding:10px 16px 14px">${say} 기법마다 지금과 같은 국면에서의 과거 10년 성적을 매일 다시 계산해, 아무 날이나 산 경우보다 확실히 나았던 기법만 씁니다.</p></section>`;
+    ${X?.m ? `<div class="card-b flush"><table class="tbl"><tbody><tr><td class="l" style="white-space:normal">O'Neil 시장 방향 (분산일·팔로스루)<div class="lbl">최근 25거래일 분산일 ${X.m.dist ?? "-"}일 · 5일 이상이면 경계${X.m.since ? ` · ${dt(X.m.since)}부터` : ""}</div></td><td class="num" style="width:96px"><b class="${X.m.up ? "okc" : "noc"}">${X.m.up ? "상승 추세 확인" : "조정 중"}</b></td></tr></tbody></table></div>` : ""}
+    <p class="note" style="padding:10px 16px 14px">${say} 기법마다 지금과 같은 국면에서의 과거 10년 성적을 매일 다시 계산해, 아무 날이나 산 경우보다 확실히 나았던 기법만 씁니다.${S.rec?.tech?.oneil ? ` O'Neil 시장 방향이 '상승 추세 확인'일 때 52주 신고가 돌파는 한 번 평균 ${pct(S.rec.tech.oneil.m.high52_up)}, '조정 중'일 때 ${pct(S.rec.tech.oneil.m.high52_dn)}였습니다. 조정 중에는 돌파 종목의 비중을 줄이는 편이 과거엔 나았습니다.` : ""}</p></section>`;
 }
 /* 미니 차트: 최근 60일 종가 + 오른쪽에 목표가·손절가 구간 */
 function wakeSvg(closes, price, target, stop, H, w) {
@@ -1696,11 +1697,11 @@ function techCard(T) {
   const R = T.rows.slice().sort((a, b) => (b.ok - a.ok) || (Math.max(b.h20.edge, b.tr20.edge, b.mr5.edge) - Math.max(a.h20.edge, a.tr20.edge, a.mr5.edge)));
   return `<section class="card mt sxb"><div class="card-h"><h2>차트 기법 ${T.rows.length}개, 실제로 통했나 <small>${esc(T.period)} · 한 번 매매 평균</small></h2></div>
     <div class="card-b flush"><div class="scroll"><table class="tbl"><thead><tr><th class="l">기법</th><th>5일선 회복 시 매도</th><th>20일 보유</th><th>20일선 이탈까지</th><th>판정</th></tr></thead><tbody>
-    ${R.map(r => `<tr class="${r.ok ? "" : "tk-no"}"><td class="l"><b>${esc(r.name)}</b><small>${esc({ Murphy: "Murphy 『기술적 분석』 · ", "Edwards & Magee": "Edwards & Magee 『주가 추세의 기술적 분석』 · " }[r.src] || "차트 강의 · ")}${esc(r.desc)}</small></td><td class="num">${cell(r.mr5, T.base.mr5)}</td><td class="num">${cell(r.h20, T.base.h20)}</td><td class="num">${cell(r.tr20, T.base.tr20)}</td>
-      <td class="num">${r.ok ? `<b class="okc">우위</b><div class="lbl">${{ mr5: "5일선 회복", h20: "20일 보유", tr20: "20일선 이탈" }[r.best]}</div>` : `<span class="noc">우위 없음</span>`}</td></tr>`).join("")}
+    ${R.map(r => `<tr class="${r.ok ? "" : "tk-no"}"><td class="l"><b>${esc(r.name)}</b><small>${esc({ Murphy: "Murphy · ", "Edwards & Magee": "Edwards & Magee · ", "O'Neil": "O'Neil · ", Bulkowski: "Bulkowski · " }[r.src] || "차트 강의 · ")}${esc(r.desc)}</small></td><td class="num">${cell(r.mr5, T.base.mr5)}</td><td class="num">${cell(r.h20, T.base.h20)}</td><td class="num">${cell(r.tr20, T.base.tr20)}</td>
+      <td class="num">${r.ok ? `<b class="okc">우위</b><div class="lbl">${{ mr5: "5일선 회복", h20: "20일 보유", tr20: "20일선 이탈" }[r.best]}</div>` : r.few ? `<span class="noc">표본 적음</span><div class="lbl">${r.h20.n}건</div>` : `<span class="noc">우위 없음</span>`}</td></tr>`).join("")}
     </tbody></table></div>
     <button type="button" class="tk-more" onclick="this.closest('section').classList.toggle('tk-open')"><span class="o">우위 없는 기법 ${R.filter(r => !r.ok).length}개 보기</span><span class="c">접기</span></button>
-    <p class="note" style="padding:10px 16px 14px">유튜브 차트 강의, John Murphy 『Technical Analysis of the Financial Markets』, Edwards & Magee 『Technical Analysis of Stock Trends』의 대표 규칙을 같은 방식으로 옮겨 10년치 실제 주가로 시험한 결과입니다. 셀의 위 숫자는 한 번 매매 평균 수익, 아래는 100번 중 수익 마감 횟수와 같은 매도 규칙으로 아무 날이나 샀을 때의 평균입니다. 판정은 무작위보다 평균 0.3%p 이상 높고 10년 중 손실 연도가 3년 이하인 매도 규칙이 있는지로 했습니다. ${esc(T.note)} 우위 있는 기법만 위 추천에 씁니다.</p></div></section>`;
+    <p class="note" style="padding:10px 16px 14px">유튜브 차트 강의, Murphy 『Technical Analysis of the Financial Markets』, Edwards & Magee 『Technical Analysis of Stock Trends』, O'Neil 『How to Make Money in Stocks』, Bulkowski 『Encyclopedia of Chart Patterns』의 대표 규칙을 같은 방식으로 옮겨 10년치 실제 주가로 시험한 결과입니다. 셀의 위 숫자는 한 번 매매 평균 수익, 아래는 100번 중 수익 마감 횟수와 같은 매도 규칙으로 아무 날이나 샀을 때의 평균입니다. 판정은 무작위보다 평균 0.3%p 이상 높고 10년 중 손실 연도가 3년 이하인 매도 규칙이 있는지로 했습니다. ${esc(T.note)} 우위 있는 기법만 위 추천에 씁니다.${T.oneil ? ` O'Neil의 매도 규칙(−8% 손절, +20% 익절, 3주 안에 +20%면 8주 보유)은 52주 신고가 돌파에서 평균 ${pct(T.oneil.sell.high52)}로 20일선 이탈 매도(${pct(T.oneil.sell.high52_tr20)})와 비슷했습니다. 표본 적음은 10년 동안 신호가 300건이 안 돼 판단을 보류한 기법입니다.` : ""}</p></div></section>`;
 }
 function sxCard(p, X, i) {
   const s = S.by[p.code] || {}, b = X.book[p.setup], st_ = sxStat(b), bs = b.base;

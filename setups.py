@@ -28,7 +28,10 @@ SETUPS = {
     "pull": {"name": "기준봉 눌림목", "rule": "mr5",
              "desc": "최근 10일 안에 거래량 3배 장대양봉(기준봉)이 나온 뒤, 기준봉 시가 위에서 거래가 줄며 5일선 아래로 눌렸을 때"},
     "high52": {"name": "52주 신고가 돌파", "rule": "tr20",
-               "desc": "거래대금이 평소의 1.5배 이상 늘며 1년 최고가를 양봉으로 넘었을 때 사서, 20일선이 깨질 때까지 추세를 따라간다. 이기는 횟수는 적지만 이길 때 크게 먹는 추세 매매"},
+               "desc": "거래대금이 평소의 1.5배 이상 늘며 1년 최고가를 양봉으로 넘었을 때 사서, 20일선이 깨질 때까지 추세를 따라간다. O'Neil의 주도주 조건대로 상대강도(RS) 80 이상인 종목만. 이기는 횟수는 적지만 이길 때 크게 먹는 추세 매매"},
+    # ── Bulkowski 『Encyclopedia of Chart Patterns』 상승 돌파 순위 2위
+    "pipe": {"name": "파이프 바닥", "rule": "tr20",
+             "desc": "주봉에서 나란한 두 주가 앞뒤 주보다 크게 아래로 꼬리를 내렸다가(파이프) 다시 올라와 두 주의 최고가를 종가로 넘을 때. 20일선이 깨질 때까지 보유"},
     "flow": {"name": "외국인·기관 쌍끌이", "rule": "h20",
              "desc": "최근 5일 중 4일 이상 외국인과 기관이 함께 순매수하고 20일선 위에 있을 때"},
     # ── Murphy 『Technical Analysis of the Financial Markets』 규칙 중 10년 검증에서 우위가 있었던 것
@@ -87,6 +90,7 @@ def _signals(P):
     liq = amt20 >= 3e9
     dis = C / ma[20]
     hi250p = H.rolling(250, min_periods=200).max().shift(1)
+    rsr = rs_rating(C, liq)
     kb = (ret1 >= .07) & (body >= .05) & (V >= vol20.shift(1) * 3)
     kb_recent = kb.rolling(10, min_periods=1).max().astype(bool) & ~kb
     kb_open = O.where(kb).ffill(limit=10)
@@ -95,7 +99,8 @@ def _signals(P):
         "dip": liq & BIG & (dis <= .88),
         "rsi2": liq & (C > ma[200]) & (rsi2 < 10),
         "pull": liq & (ma[20] > ma[60]) & kb_recent & (C < ma[5]) & (C > kb_open) & (V < kb_vol / 3),
-        "high52": liq & (C > hi250p) & (amt >= amt20.shift(1) * 1.5) & (body > 0),
+        "high52": liq & (C > hi250p) & (amt >= amt20.shift(1) * 1.5) & (body > 0) & (rsr >= 80),
+        "pipe": _pipe_bottom(H, L, C, liq),
     }
     if "fr" in P:
         both = ((P["fr"] > 0) & (P["ins"] > 0)).astype(float).where(P["fr"].notna())
@@ -132,8 +137,69 @@ def _signals(P):
     q = (dis <= .85).astype(int) + (V < vol20).astype(int)
     if "fr" in P:
         q = q + (P["fr"] > 0).astype(int)
-    return {"S": S, "q": q, "hiF": hiF, "rsi14": rsi14, "rim": rim, "fr": P.get("fr"), "vol20": vol20, "ma": ma, "atr": atr, "amt20": amt20, "dis": dis, "rsi2": rsi2, "regime": regime,
+    return {"S": S, "rsr": rsr, "q": q, "hiF": hiF, "rsi14": rsi14, "rim": rim, "fr": P.get("fr"), "vol20": vol20, "ma": ma, "atr": atr, "amt20": amt20, "dis": dis, "rsi2": rsi2, "regime": regime,
             "kb_open": kb_open, "hi250p": hi250p}
+
+
+def rs_rating(C, liq):
+    """O'Neil식 상대강도 등급(1~99): 최근 분기에 가중을 둔 12개월 수익률의 종목 간 백분위."""
+    r = .4 * (C / C.shift(63) - 1) + .2 * (C / C.shift(126) - 1) + .2 * (C / C.shift(189) - 1) + .2 * (C / C.shift(252) - 1)
+    return r.where(liq).rank(axis=1, pct=True) * 99
+
+
+def _pipe_bottom(H, L, C, liq):
+    """Bulkowski 파이프 바닥(주봉): 나란한 두 주의 저점이 3% 안, 가격 겹침이 크고, 앞뒤 주보다 1년 주간 변동폭 중앙값 이상
+    아래로 튄 두 꼬리 → 이후 20거래일 안에 두 주 최고가를 일봉 종가로 넘는 첫날."""
+    idx = C.index
+    out = pd.DataFrame(False, index=idx, columns=C.columns)
+    lq = liq.fillna(False)
+    for code in C.columns:
+        d = pd.DataFrame({"h": H[code], "l": L[code], "c": C[code]}).dropna()
+        if len(d) < 300:
+            continue
+        w = d.resample("W-FRI").agg({"h": "max", "l": "min", "c": "last"}).dropna()
+        wh, wl = w.h.values, w.l.values
+        rngw = pd.Series(wh - wl).rolling(52, min_periods=30).median().values
+        for i in range(53, len(w) - 1):
+            a, b = i - 1, i
+            if abs(wl[a] / wl[b] - 1) > .03:
+                continue
+            if min(wh[a], wh[b]) - max(wl[a], wl[b]) < .5 * min(wh[a] - wl[a], wh[b] - wl[b]):
+                continue
+            if min(wl[a - 1], wl[b + 1]) - max(wl[a], wl[b]) < rngw[b]:
+                continue
+            top = max(wh[a], wh[b])
+            after = d[d.index > w.index[b]].iloc[:20]
+            hit = after.index[after.c > top]
+            if len(hit) and lq.at[hit[0], code]:
+                out.at[hit[0], code] = True
+    return out
+
+
+def market_m(C, V, cap):
+    """O'Neil 시장 방향(M): 지수(시가총액 가중)가 0.2% 넘게 내리면서 거래대금이 전날보다 많으면 분산일.
+    최근 25일 분산일 5일 이상이거나 반등 저점을 깨면 '조정', 반등 4일째 이후 +1.7% 이상·거래 증가(팔로스루)면 '상승 추세 확인'."""
+    ret1 = C.pct_change()
+    w = np.nan_to_num(cap)
+    ir = (ret1.fillna(0) * w).sum(axis=1) / (C.notna() * w).sum(axis=1).replace(0, np.nan)
+    ix = (1 + ir.fillna(0)).cumprod().values
+    tv = (C * V).sum(axis=1).values
+    irv = ir.values
+    dist = ((ir < -.002) & ((C * V).sum(axis=1) > (C * V).sum(axis=1).shift(1))).astype(int).rolling(25).sum().values
+    up, low_i, rd, since = False, None, 0, None
+    for t in range(60, len(ix)):
+        if up:
+            if dist[t] >= 5 or (low_i is not None and ix[t] < ix[low_i]):
+                up, rd, low_i, since = False, 0, t, t
+        else:
+            if low_i is None or ix[t] < ix[low_i]:
+                low_i, rd = t, 0
+            else:
+                rd += 1
+                if rd >= 3 and irv[t] >= .017 and tv[t] > tv[t - 1]:
+                    up, low_i, since = True, t, t
+    return {"up": bool(up), "dist": int(dist[-1]) if np.isfinite(dist[-1]) else None,
+            "since": str(C.index[since].date()) if since is not None else None}
 
 
 def _asc_triangle(H, L, C, V, vol20, liq, K=5):
@@ -307,8 +373,10 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
                 why.append("시장 대비 상대강도 60일 신고가 · 주가는 아직 60일 고점 아래")
             elif key == "rsi30":
                 why.append(f"14일 RSI {X['rsi14'].iloc[-1, j]:.0f} · 30 아래에서 회복 · 200일선 위")
+            elif key == "pipe":
+                why.append(f"주봉 파이프 바닥 확인(두 주 최고가 종가 돌파) · 지금 20일선 {m20:,.0f}원 아래로 종가 마감하면 매도")
             elif key == "high52":
-                why.append(f"1년 최고가 {X['hi250p'].iloc[-1, j]:,.0f}원 돌파 · 거래대금 {P['C'].iloc[-1, j] * P['V'].iloc[-1, j] / amt20[-2, j]:.1f}배")
+                why.append(f"1년 최고가 {X['hi250p'].iloc[-1, j]:,.0f}원 돌파 · 거래대금 {P['C'].iloc[-1, j] * P['V'].iloc[-1, j] / amt20[-2, j]:.1f}배 · RS {X['rsr'].iloc[-1, j]:.0f}")
                 why.append(f"지금 20일선 {m20:,.0f}원 — 이 선 아래로 종가 마감하면 매도")
             op = (ops or {}).get(code) or {}
             score = op.get("score")
@@ -333,7 +401,11 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
     today = today[:top]
     for b in book.values():
         b["count"] = len(b.pop("today"))
-    return {"asof": str(P["idx"][-1].date()), "regime": now_reg,
+    try:
+        mm = market_m(P["C"], P["V"], P["cap"])
+    except Exception:
+        mm = None
+    return {"asof": str(P["idx"][-1].date()), "regime": now_reg, "m": mm,
             "regime_lab": {"on": "상승장", "mid": "혼조", "off": "하락장"}[now_reg],
             "book": book, "base": base_cache, "picks": today,
             "rules": {k: v[4] for k, v in RULES.items()}}
