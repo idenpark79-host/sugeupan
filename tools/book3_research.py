@@ -46,6 +46,7 @@ cand = (Cn > hi25p) & (Vn >= v50n * 1.4) & liqn
 for j in range(nc):
     h, l, c, v = Hn[:, j], Ln[:, j], Cn[:, j], Vn[:, j]
     for t in np.flatnonzero(cand[:, j]):
+      try:
         if t < 300:
             continue
         ih = t - 25 + int(np.nanargmax(h[t - 25:t]))      # 핸들 고점 = 피벗
@@ -79,6 +80,8 @@ for j in range(nc):
         if np.nanmean(v[ih:t]) >= v50n[t, j]:             # 핸들에서 거래 감소
             continue
         cwh[t, j] = True
+      except ValueError:                                  # 상장 전 구간(전부 NaN) 등
+        continue
 S["o_cwh"] = pd.DataFrame(cwh, index=idx, columns=cols)
 log("컵앤핸들", int(cwh.sum()))
 
