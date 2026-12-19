@@ -110,6 +110,8 @@ def build(prices: dict, caps: dict, log=print, live_path: Path | None = None):
              "brier0": round(float(np.mean((base - ycal) ** 2)), 4), "base": round(base * 100, 1),
              "hiUp": round(float(ycal[hi].mean()) * 100, 1), "loUp": round(float(ycal[lo].mean()) * 100, 1),
              "cal": cal_tab, "n": int(ca.sum()), "from": str(idx[cal0].date()), "to": str(idx[min(nd - 1, int(dd[ca].max()) + Hh)].date())}
+        # 최근 1년 검증을 통과했을 때만 오를 확률을 쓴다 (우연보다 낫고, 보정된 확률이 '평균값 하나'보다 잘 맞을 때)
+        v["ok"] = bool(v["auc"] >= .52 and v["brier"] <= v["brier0"])
         meta["H"][str(Hh)] = v
         log(f"    오를 확률 {Hh}일 검증({v['from']}~): AUC {v['auc']} · 상위 20% 실제 상승 {v['hiUp']}% vs 하위 20% {v['loUp']}% (평균 {v['base']}%)")
         # 오늘 값: 전체(정답이 있는 날까지)로 다시 학습 → 같은 보정 적용
@@ -121,7 +123,7 @@ def build(prices: dict, caps: dict, log=print, live_path: Path | None = None):
         jj = np.flatnonzero(okf[t])
         pt = iso.predict(m2.predict_proba(FA[t, jj])[:, 1])
         for j, p in zip(jj, pt):
-            out_today.setdefault(codes[j], {})[str(Hh)] = round(float(p) * 100, 1)
+            out_today.setdefault(codes[j], {})[str(Hh)] = round(float(p) * 100, 1) if v["ok"] else None
         if Hh == BH:
             pu_cal20 = (dd[ca], cc[ca], pc)
     # ── 먼저 닿을 확률 표 (보정 구간의 실제 경로, 오를 확률 3구간별) ──
@@ -150,7 +152,11 @@ def build(prices: dict, caps: dict, log=print, live_path: Path | None = None):
             upf = ((a < b) & (a < big)).mean(0) + .5 * ((a == b) & (a < big)).mean(0)
             dnf = ((b < a) & (b < big)).mean(0) + .5 * ((a == b) & (b < big)).mean(0)
             tab.append({"up": np.round(upf * 100, 1).tolist(), "dn": np.round(dnf * 100, 1).tolist(), "n": int(mg.sum())})
-        meta["barrier"] = {"H": BH, "grid": GRID, "cuts": [round(float(x) * 100, 1) for x in cuts], "tab": tab}
+        a, b = fu[:, :, None], fd[:, None, :]
+        allt = {"up": np.round((((a < b) & (a < big)).mean(0) + .5 * ((a == b) & (a < big)).mean(0)) * 100, 1).tolist(),
+                "dn": np.round((((b < a) & (b < big)).mean(0) + .5 * ((a == b) & (b < big)).mean(0)) * 100, 1).tolist(), "n": int(len(fu))}
+        meta["barrier"] = {"H": BH, "grid": GRID, "cuts": [round(float(x) * 100, 1) for x in cuts], "tab": tab, "all": allt,
+                           "grp_ok": bool(meta["H"].get(str(BH), {}).get("ok"))}
         log(f"    먼저 닿을 확률 표: {len(d0):,}개 경로 (오를 확률 구간 경계 {meta['barrier']['cuts']})")
     t = nd - 1
     for j, code in enumerate(codes):
