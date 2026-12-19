@@ -838,6 +838,21 @@ def main():
             diag = {"ok": False, "err": traceback.format_exc()[-3000:]}
         if not (args.demo or src.sample_flow):
             (ROOT / "track" / "sx_diag.json").write_text(json.dumps(diag, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    if ext_prices:
+        log("오를 확률·먼저 닿을 확률 학습·검증")
+        try:
+            import forecast2
+            fbys, fmeta = forecast2.build(ext_prices, dict(zip(lst.Code, lst.Marcap)), log=log,
+                                          live_path=None if (args.demo or src.sample_flow) else ROOT / "track")
+            dump("fc2.json", {"meta": fmeta, "by": fbys})
+            if not (args.demo or src.sample_flow):
+                (ROOT / "track" / "fc2_diag.json").write_text(json.dumps(
+                    {"asof": fmeta.get("asof"), "n": len(fbys), "H": fmeta.get("H"), "cuts": (fmeta.get("barrier") or {}).get("cuts"),
+                     "live": {k: v for k, v in (fmeta.get("live") or {}).items() if k != "bins"}}, ensure_ascii=False, indent=1), encoding="utf-8")
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            log("오를 확률 실패", e)
     build_rec(rt, lst, src, {**ext_prices, **scan_prices}, args.demo, sx)
     ai_today = {c: {"20": [o["score"]]} for c, o in ((rt or {}).get("ops") or {}).items()}   # 퀀트 스코어 = 투자의견 점수
 

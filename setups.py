@@ -46,6 +46,11 @@ SETUPS = {
     # ── Edwards & Magee 『Technical Analysis of Stock Trends』
     "saucer": {"name": "원형 바닥 돌파", "rule": "tr20",
                "desc": "3~4개월 전 고점(왼쪽 테두리)에서 25% 넘게 빠졌다가 둥글게 바닥을 다지고 20일선이 고개를 든 뒤, 거래량 1.5배로 왼쪽 테두리를 넘을 때. 20일선이 깨질 때까지 보유"},
+    # ── 웹 공개 자료로 확인한 유명 기법 중 10년 검증 통과
+    "darvas": {"name": "다바스 박스 돌파", "rule": "h20",
+               "desc": "최근 20일 안에 52주 신고가를 낸 종목이 10일 동안 폭 12% 안의 박스를 만들고 거래량 1.5배로 박스 위를 넘을 때 (Nicolas Darvas). 20거래일 보유"},
+    "stage2": {"name": "2단계 진입 (와인스타인)", "rule": "tr20",
+               "desc": "30주선(150일선) 아래에 오래 머물던 종목이 평평해진 30주선 위로 거래량 2배와 함께 60일 고점을 넘을 때 (Stan Weinstein). 20일선이 깨질 때까지 보유"},
     "rsi30": {"name": "상승 추세 속 RSI 30 회복", "rule": "mr5",
               "desc": "200일선 위 종목의 14일 RSI가 30 아래로 빠졌다가 다시 30 위로 올라올 때. 5일선 회복 시 매도"},
 }
@@ -117,6 +122,13 @@ def _signals(P):
     r_ = (ret1.fillna(0) * w_).sum(axis=1) / (C.notna() * w_).sum(axis=1).replace(0, np.nan)
     rs = C.div((1 + r_.fillna(0)).cumprod(), axis=0)
     S["rs"] = liq & (rs >= rs.rolling(60, min_periods=50).max().shift(1)) & (C < C.rolling(60).max().shift(1) * .97) & (C > ma[60])
+    hi52_ = H.rolling(250, min_periods=200).max()
+    rng10 = H.rolling(10).max().shift(1) / L.rolling(10).min().shift(1) - 1
+    S["darvas"] = liq & (H >= hi52_.shift(1)).rolling(20).max().fillna(0).astype(bool) & (rng10 <= .12) & \
+        (C > H.rolling(10).max().shift(1)) & (V >= vol20 * 1.5)
+    ma150 = C.rolling(150, min_periods=150).mean()
+    S["stage2"] = liq & ((C < ma150).astype(float).rolling(60).mean().shift(1) >= .6) & (C > ma150) & \
+        (ma150 >= ma150.shift(20) * .99) & (C > H.rolling(60).max().shift(1)) & (V >= vol20 * 2)
     rim = H.rolling(30, min_periods=25).max().shift(90)
     bot = L.rolling(70, min_periods=60).min().shift(20)
     S["saucer"] = liq & (bot <= rim * .75) & (ma[20] > ma[20].shift(10)) & (C > rim) & ~(C.shift(1) > rim.shift(1)) & (V >= vol20 * 1.5)
@@ -369,6 +381,10 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
                 why.append(f"평평한 고점 상단을 거래량 1.5배로 돌파 · 지금 20일선 {m20:,.0f}원 아래로 종가 마감하면 매도")
             elif key == "saucer":
                 why.append(f"원형 바닥 왼쪽 테두리 {X['rim'].iloc[-1, j]:,.0f}원 돌파 · 지금 20일선 {m20:,.0f}원 아래로 종가 마감하면 매도")
+            elif key == "darvas":
+                why.append("52주 신고가 뒤 10일 박스(폭 12% 이내)를 거래량 1.5배로 상향 돌파")
+            elif key == "stage2":
+                why.append(f"30주선 위로 올라서며 60일 고점 돌파 · 지금 20일선 {m20:,.0f}원 아래로 종가 마감하면 매도")
             elif key == "rs":
                 why.append("시장 대비 상대강도 60일 신고가 · 주가는 아직 60일 고점 아래")
             elif key == "rsi30":

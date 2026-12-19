@@ -1022,9 +1022,9 @@ function liveRefresh() {
 /* ── 데이터 ── */
 async function boot() {
   try {
-    const f = ["meta", "market", "stocks", "rank", "patterns", "rec", "track", "bt", "themes", "ops", "short", "investors"];
+    const f = ["meta", "market", "stocks", "rank", "patterns", "rec", "track", "bt", "themes", "ops", "short", "investors", "fc2"];
     const r = await Promise.all(f.map(x => j(`data/${x}.json`).catch(() => null)));
-    [S.meta, S.market, , S.rank, S.pat, S.rec, S.track, S.bt, S.th, S.ops, S.short, S.inv] = r;
+    [S.meta, S.market, , S.rank, S.pat, S.rec, S.track, S.bt, S.th, S.ops, S.short, S.inv, S.fc2] = r;
     const stocks = r[2];
     if (!S.meta || !stocks) throw new Error("data");
     S.list = stocks.rows.map(x => Object.fromEntries(stocks.fields.map((k, i) => [k, x[i]])));
@@ -1697,11 +1697,11 @@ function techCard(T) {
   const R = T.rows.slice().sort((a, b) => (b.ok - a.ok) || (Math.max(b.h20.edge, b.tr20.edge, b.mr5.edge) - Math.max(a.h20.edge, a.tr20.edge, a.mr5.edge)));
   return `<section class="card mt sxb"><div class="card-h"><h2>차트 기법 ${T.rows.length}개, 실제로 통했나 <small>${esc(T.period)} · 한 번 매매 평균</small></h2></div>
     <div class="card-b flush"><div class="scroll"><table class="tbl"><thead><tr><th class="l">기법</th><th>5일선 회복 시 매도</th><th>20일 보유</th><th>20일선 이탈까지</th><th>판정</th></tr></thead><tbody>
-    ${R.map(r => `<tr class="${r.ok ? "" : "tk-no"}"><td class="l"><b>${esc(r.name)}</b><small>${esc({ Murphy: "Murphy · ", "Edwards & Magee": "Edwards & Magee · ", "O'Neil": "O'Neil · ", Bulkowski: "Bulkowski · " }[r.src] || "차트 강의 · ")}${esc(r.desc)}</small></td><td class="num">${cell(r.mr5, T.base.mr5)}</td><td class="num">${cell(r.h20, T.base.h20)}</td><td class="num">${cell(r.tr20, T.base.tr20)}</td>
+    ${R.map(r => `<tr class="${r.ok ? "" : "tk-no"}"><td class="l"><b>${esc(r.name)}</b><small>${esc({ Murphy: "Murphy · ", "Edwards & Magee": "Edwards & Magee · ", "O'Neil": "O'Neil · ", Bulkowski: "Bulkowski · ", Darvas: "Darvas · ", Weinstein: "Weinstein · ", Minervini: "Minervini · ", 터틀: "터틀 · ", Connors: "Connors · ", Crabel: "Crabel · ", Kullamägi: "Kullamägi · " }[r.src] || "차트 강의 · ")}${esc(r.desc)}</small></td><td class="num">${cell(r.mr5, T.base.mr5)}</td><td class="num">${cell(r.h20, T.base.h20)}</td><td class="num">${cell(r.tr20, T.base.tr20)}</td>
       <td class="num">${r.ok ? `<b class="okc">우위</b><div class="lbl">${{ mr5: "5일선 회복", h20: "20일 보유", tr20: "20일선 이탈" }[r.best]}</div>` : r.few ? `<span class="noc">표본 적음</span><div class="lbl">${r.h20.n}건</div>` : `<span class="noc">우위 없음</span>`}</td></tr>`).join("")}
     </tbody></table></div>
     <button type="button" class="tk-more" onclick="this.closest('section').classList.toggle('tk-open')"><span class="o">우위 없는 기법 ${R.filter(r => !r.ok).length}개 보기</span><span class="c">접기</span></button>
-    <p class="note" style="padding:10px 16px 14px">유튜브 차트 강의, Murphy 『Technical Analysis of the Financial Markets』, Edwards & Magee 『Technical Analysis of Stock Trends』, O'Neil 『How to Make Money in Stocks』, Bulkowski 『Encyclopedia of Chart Patterns』의 대표 규칙을 같은 방식으로 옮겨 10년치 실제 주가로 시험한 결과입니다. 셀의 위 숫자는 한 번 매매 평균 수익, 아래는 100번 중 수익 마감 횟수와 같은 매도 규칙으로 아무 날이나 샀을 때의 평균입니다. 판정은 무작위보다 평균 0.3%p 이상 높고 10년 중 손실 연도가 3년 이하인 매도 규칙이 있는지로 했습니다. ${esc(T.note)} 우위 있는 기법만 위 추천에 씁니다.${T.oneil ? ` O'Neil의 매도 규칙(−8% 손절, +20% 익절, 3주 안에 +20%면 8주 보유)은 52주 신고가 돌파에서 평균 ${pct(T.oneil.sell.high52)}로 20일선 이탈 매도(${pct(T.oneil.sell.high52_tr20)})와 비슷했습니다. 표본 적음은 10년 동안 신호가 300건이 안 돼 판단을 보류한 기법입니다.` : ""}</p></div></section>`;
+    <p class="note" style="padding:10px 16px 14px">유튜브 차트 강의, Murphy 『Technical Analysis of the Financial Markets』, Edwards & Magee 『Technical Analysis of Stock Trends』, O'Neil 『How to Make Money in Stocks』, Bulkowski 『Encyclopedia of Chart Patterns』의 대표 규칙을 같은 방식으로 옮겨 10년치 실제 주가로 시험한 결과입니다. 셀의 위 숫자는 한 번 매매 평균 수익, 아래는 100번 중 수익 마감 횟수와 같은 매도 규칙으로 아무 날이나 샀을 때의 평균입니다. 판정은 무작위보다 평균 0.3%p 이상 높고 10년 중 손실 연도가 3년 이하인 매도 규칙이 있는지로 했습니다. ${esc(T.note)} 우위 있는 기법만 위 추천에 씁니다.${T.oneil ? ` O'Neil의 매도 규칙(−8% 손절, +20% 익절, 3주 안에 +20%면 8주 보유)은 52주 신고가 돌파에서 평균 ${pct(T.oneil.sell.high52)}로 20일선 이탈 매도(${pct(T.oneil.sell.high52_tr20)})와 비슷했습니다. 표본 적음은 10년 동안 신호가 300건이 안 돼 판단을 보류한 기법입니다.` : ""}${T.vb ? ` 래리 윌리엄스 변동성 돌파(당일 돌파가 매수 → 다음 날 시가 매도)는 한 번 평균 ${pct(T.vb_plain.avg)}, 노이즈 필터를 넣어도 ${pct(T.vb.avg)}로 거래비용을 넘지 못했습니다.` : ""}</p></div></section>`;
 }
 function sxCard(p, X, i) {
   const s = S.by[p.code] || {}, b = X.book[p.setup], st_ = sxStat(b), bs = b.base;
@@ -1715,6 +1715,8 @@ function sxCard(p, X, i) {
     <p class="sx-rule"><b>매수</b> 다음 거래일 시가 부근 · <b>매도</b> ${esc(b.exit)} · <b>손절</b> 종가가 ${n(p.stop)}원 아래로 마감하면 다음 날 시가${p.target ? ` · <b>${two ? "1차 " : ""}목표</b> ${esc(p.target_lab)} ${n(p.target)}원${two ? `, 2차 ${esc(p.target2_lab)} ${n(p.target2)}원` : ""}` : ""}</p>
     <div class="pk-story"><div class="pk-q">왜 지금인가요?</div><p>${esc(b.desc)}.</p>${(p.why || []).map(x => `<p>${esc(x)}</p>`).join("")}</div>
     ${p.op?.lv != null && p.op.lv < 0 ? `<p class="sx-rule" style="color:var(--muted)">종목 화면의 투자의견(${OPL[p.op.lv]})은 1개월 추세·수급 점수라 최근 급락한 종목은 낮게 나옵니다. 이 추천은 그 급락 뒤 며칠간의 짧은 반등만 노리는 매매이고, 반등이 안 나오면 최대 ${p.setup === "pull" || p.setup === "dip" || p.setup === "rsi2" ? 10 : 20}거래일 안에 정리합니다.</p>` : ""}
+    ${(() => { const c0 = s.price ?? p.close, up_ = p.target2 ?? p.target, h = up_ ? hitP(p.code, up_, p.stop, c0) : hitP(p.code, c0 * 1.15, p.stop, c0);
+      return h ? `<p class="sx-rule" style="color:var(--muted)">${up_ ? `${h.H}거래일 안에 목표 ${n(up_)}원에 먼저 닿을 확률 <b style="color:var(--ink)">${p1(h.up)}%</b> · ` : ""}손절 ${n(p.stop)}원에 먼저 닿을 확률 <b style="color:var(--ink)">${p1(h.dn)}%</b>${FC2(p.code)?.["20"] != null ? ` · 1개월 오를 확률 ${p1(FC2(p.code)["20"])}%` : ""}</p>` : ""; })()}
     ${st_ ? `<p class="sx-st">이 기법을 ${b.basis === "now" ? `지금 같은 ${esc(X.regime_lab)}에서` : "지난 10년간"} 쓴 ${st_.n.toLocaleString()}번: 한 번 평균 <b class="${cls(st_.avg)}">${pct(st_.avg)}</b>, 100번 중 <b>${n(st_.win, 0)}번</b> 수익, 평균 <b>${n(st_.days, 1)}일</b> 보유, 나쁜 쪽 5% ${pct(st_.worst, 1)}${bs ? ` · 아무 날이나 샀다면 평균 ${pct(bs.avg)}, ${n(bs.win, 0)}번 수익` : ""}</p>` : ""}
   </article>`;
 }
@@ -2968,15 +2970,43 @@ function sigHist(list) {
     <p class="note" style="padding:8px 16px 12px">최근 120영업일 발생 신호 ${L.length}건 · 과거 성과는 전 종목 10년 통계</p>`;
 }
 
+/* 오를 확률·먼저 닿을 확률 (forecast2) */
+const FC2 = code => S.fc2?.by?.[code] || null;
+function hitP(code, upPx, dnPx, c0) {               // 20거래일 안에 upPx(위)와 dnPx(아래) 중 어느 쪽에 먼저 닿을지
+  const M = S.fc2?.meta?.barrier, f = FC2(code);
+  if (!M || !f?.sd || !(upPx > c0) || !(dnPx < c0)) return null;
+  const sd = f.sd / 100, G = M.grid, last = G.length - 1;
+  const u0 = Math.log(upPx / c0) / sd, d0 = Math.log(c0 / dnPx) / sd;
+  const g = f["20"] == null ? 1 : f["20"] < M.cuts[0] ? 0 : f["20"] < M.cuts[1] ? 1 : 2, T = M.tab[g];
+  const pos = v => { const x = Math.min(Math.max(v, G[0]), G[last]); let i = 0; while (i < last - 1 && G[i + 1] < x) i++; return [i, (x - G[i]) / (G[i + 1] - G[i])]; };
+  const [iu, fu] = pos(u0), [id, fd] = pos(d0);
+  const at = (A) => A[iu][id] * (1 - fu) * (1 - fd) + A[iu + 1][id] * fu * (1 - fd) + A[iu][id + 1] * (1 - fu) * fd + A[iu + 1][id + 1] * fu * fd;
+  const up = at(T.up), dn = at(T.dn);
+  return { up, dn, none: Math.max(0, 100 - up - dn), far: u0 > G[last] || d0 > G[last], H: M.H };
+}
+function hitTxt(code, upPx, upLab, dnPx, dnLab, c0) {
+  const h = hitP(code, upPx, dnPx, c0); if (!h) return "";
+  return `${h.H}거래일 안에 ${upLab} ${n(upPx)}(${pct((upPx / c0 - 1) * 100, 1)})에 먼저 닿을 확률 <b>${p1(h.up)}%</b> · ${dnLab} ${n(dnPx)}(${pct((dnPx / c0 - 1) * 100, 1)})에 먼저 닿을 확률 <b>${p1(h.dn)}%</b> · 둘 다 안 닿음 ${p1(h.none)}%`;
+}
+function upTxt(code) {
+  const f = FC2(code), V = S.fc2?.meta?.H; if (!f) return "";
+  return ["5", "20", "60"].filter(h => f[h] != null).map(h => `${({ 5: "1주", 20: "1개월", 60: "3개월" })[h]} <b>${p1(f[h])}%</b>`).join(" · ") +
+    (V?.["20"] ? ` <span class="lbl">(최근 1년 검증: 1개월 오를 확률 상위 20%는 실제 ${p1(V["20"].hiUp)}% 올랐고 하위 20%는 ${p1(V["20"].loUp)}%, 전체 평균 ${p1(V["20"].base)}%)</span>` : "");
+}
+
 /* 종목 핵심 요약 · 공매도 */
 function kSum(s, d, F) {
   const op = d.op, w = d.view, ta = w?.ta || {}, fc = op?.fc, sh = d.short, R = [], px = d.ohlcv.at(-1)[4];
   if (op) R.push(["투자의견", `${opTag(op.lv)} ${esc(op.why?.[0] || OPL[op.lv])}`]);
   const fm = fc ? (fc[5] ?? fc[2]) : null;
   const fh = op?.fh;
-  if (fh) R.push(["기간별 예상", ["5", "20", "60"].filter(h => fh[h]).map(h => { const q = fh[h]; return `${({ 5: "1주", 20: "1개월", 60: "3개월" })[h]} 중앙 <b class="${cls(q[2])}">${pct(q[2], 1)}</b> · 오를 확률 <b>${p1(q[5])}%</b>`; }).join("<br>") +
+  const code_ = d.code || s?.code;
+  if (FC2(code_)) R.push(["오를 확률", upTxt(code_)]);
+  else if (fh) R.push(["기간별 예상", ["5", "20", "60"].filter(h => fh[h]).map(h => { const q = fh[h]; return `${({ 5: "1주", 20: "1개월", 60: "3개월" })[h]} 중앙 <b class="${cls(q[2])}">${pct(q[2], 1)}</b> · 오를 확률 <b>${p1(q[5])}%</b>`; }).join("<br>") +
     `<div class="lbl" style="margin-top:4px">점수·추세가 비슷했던 과거 종목들이 실제로 움직인 범위입니다. 차트의 '예상 범위'에서 기간을 바꿔 볼 수 있어요.</div>`]);
   else if (fc) R.push(["1개월 예상", `시장 평균보다 <b class="${cls(fm)}">${pct(fm, 1)}p</b> ${fm >= 0 ? "더 오를" : "덜 오를(더 내릴)"} 것으로 예상 · 점수가 비슷했던 과거 종목 10개 중 8개는 1개월 뒤 시장 대비 ${pct(fc[0], 0)}p ~ ${pct(fc[4], 0)}p 사이에서 끝났어요${S.th?.fc ? ` <span class="lbl">(실제로 이 범위 안에 든 비율 ${p1(S.th.fc.c80)}%)</span>` : ""}`]);
+  { const R0 = ta.resist?.[0]?.[0], S0 = ta.support?.[0]?.[0], ht = R0 && S0 ? hitTxt(code_, R0, "저항", S0, "지지", px) : "";
+    if (ht) R.push(["먼저 닿을 가격", ht + `<div class="lbl" style="margin-top:4px">최근 1년 실제 주가 경로를 종목 변동성 단위로 맞춰 센 비율입니다. 오를 확률이 비슷한 종목끼리 따로 셉니다.</div>`]); }
   if (w) R.push(["추세", esc(w.head)]);
   const me = S.by[d.code || s?.code] || s;
   if (me && (me.per || me.pbr)) { const peers = S.list.filter(x => x.sector === me.sector && x.code !== me.code), md = k => { const v = peers.map(x => x[k]).filter(x => x > 0 && x < 200).sort((a, b) => a - b); return v.length >= 3 ? v[v.length >> 1] : null; };
@@ -3218,7 +3248,10 @@ async function vStock(code) {
         lay3.innerHTML = `<svg width="100%" height="100%"><polygon points="${band(q[0], q[4])}" fill="${ac}" fill-opacity=".08"/><polygon points="${band(q[1], q[3])}" fill="${ac}" fill-opacity=".16"/></svg>`; };
       requestAnimationFrame(renderF); setTimeout(renderF, 150); mc.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(renderF));
       const HL = ({ 5: "1주", 20: "1개월", 60: "3개월" })[fH], V = S.th?.fh?.[String(fH)];
-      LG.push(`<span class="wrap"><i style="background:${ac}"></i> ${HL} 예상 중앙 <b class="num">${n(c0 * (1 + med / 100))}</b>(${pct(med, 1)}) · 50% 범위 ${n(c0 * (1 + q[1] / 100))}~${n(c0 * (1 + q[3] / 100))} · 80% 범위 ${n(c0 * (1 + q[0] / 100))}~${n(c0 * (1 + q[4] / 100))}${q[5] != null ? ` · 오를 확률 <b>${p1(q[5])}%</b>` : ""}${V ? ` <span class="lbl">(검증: 실제 80% 범위 안 ${p1(V.c80)}%)</span>` : ""}</span>`);
+      const f2 = FC2(code), pu = f2?.[String(fH)] ?? q[5];
+      LG.push(`<span class="wrap"><i style="background:${ac}"></i> ${HL} 오를 확률 <b>${p1(pu)}%</b> · 진한 띠(절반 확률) ${n(c0 * (1 + q[1] / 100))}~${n(c0 * (1 + q[3] / 100))} · 옅은 띠는 10번 중 8번 범위</span>`);
+      const R0 = TA?.resist?.[0]?.[0], S0 = TA?.support?.[0]?.[0], ht = R0 && S0 ? hitTxt(code, R0, "저항", S0, "지지", c0) : "";
+      if (ht) LG.push(`<span class="wrap"><i style="background:${ac}"></i> ${ht}</span>`);
     }
     if (mk.length) cs.setMarkers(mk.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
     if (pick) { cs.createPriceLine({ price: pick.target, color: up, lineWidth: 1, lineStyle: 2, title: "" }); cs.createPriceLine({ price: pick.stop, color: dn, lineWidth: 1, lineStyle: 2, title: "" });
