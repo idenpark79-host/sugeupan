@@ -660,6 +660,10 @@ table.tbl thead th[aria-sort]{color:var(--accent)}
 .hchart{display:block;width:100%;height:auto;max-height:300px}
 #hdates tr.on td{background:var(--sunk)}
 .sxb tr.tk-no{display:none}.sxb.tk-open tr.tk-no{display:table-row}.tk-more{display:block;width:100%;padding:11px 16px;border:0;border-top:1px solid var(--line);background:none;color:var(--accent);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}.tk-more .c{display:none}.tk-open .tk-more .o{display:none}.tk-open .tk-more .c{display:inline}
+.tr-kpi{display:flex;gap:28px;flex-wrap:wrap}.tr-kpi span{display:flex;flex-direction:column;gap:2px}.tr-kpi small{color:var(--muted);font-size:12px}.tr-kpi b{font-size:18px;font-weight:600}
+.tr-q{width:72px;padding:4px 6px;border:1px solid var(--line-strong);border-radius:2px;background:var(--bg);color:var(--ink);font:inherit;text-align:right}
+.tr-ck{display:inline-flex;align-items:center;gap:6px;cursor:pointer}.tr-plan td{vertical-align:top}.show-m{display:none}@media (max-width:640px){.show-m{display:block;white-space:normal;margin-top:2px}}
+.tr-help summary{list-style:none;cursor:pointer}.tr-help summary::-webkit-details-marker{display:none}.tr-help[open] summary .lbl{visibility:hidden}.tr-steps{margin:0 0 10px 18px;padding:0;line-height:1.8;font-size:13.5px}
 .sx-chip{display:inline-block;font-size:11.5px;font-weight:600;color:var(--accent);border:1px solid var(--line-strong);border-radius:2px;padding:0 6px;line-height:19px;margin-left:8px;vertical-align:1px}
 .sx-rule{margin:12px 16px 0;font-size:13px;line-height:1.65;color:var(--ink)}.sx-rule b{font-weight:600}
 .sx-st{margin:10px 16px 14px;padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;line-height:1.6;color:var(--muted)}.sx-st b{color:var(--ink);font-weight:600}
@@ -786,7 +790,7 @@ const ico = k => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${IC[k
 const NAV = [
   ["국내증시", [["home", "시장 개요"], ["sector", "섹터·테마"], ["map", "업종 맵"], ["rank", "순위 분석"], ["flows", "투자자 동향"]]],
   ["투자정보", [["op", "투자의견"], ["ai", "추천종목"], ["hist", "추천 이력"], ["pat", "기술적 신호"], ["edu", "차트 공부"], ["screen", "조건검색"], ["cmp", "종목 비교"]]],
-  ["MY", [["watch", "관심종목"], ["pf", "보유종목"], ["set", "실시간 설정"]]]
+  ["MY", [["watch", "관심종목"], ["pf", "보유종목"], ["trade", "주문 도우미"], ["set", "실시간 설정"]]]
 ];
 const ICON_OF = { sector: "sector", op: "op", home: "home", map: "map", rank: "rank", flows: "flows", ai: "ai", hist: "bt", bt: "bt", pat: "pat", edu: "edu", screen: "screen", cmp: "cmp", watch: "watch", pf: "pf", set: "set" };
 const BRAND = `<a class="brand" href="#home" aria-label="Wake 홈"><svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="3" fill="var(--accent-2)"/><path d="M5 7.5l2.6 9 2.6-7 1.8 5 1.8-5 2.6 7 2.6-9" fill="none" stroke="#0F2547" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg><span class="wm">Wake</span><span class="sub">투자정보</span></a>`;
@@ -1213,6 +1217,68 @@ VIEWS.set = function () {
     catch (e) { $("#rtm").textContent = `연결 실패: ${e.message}`; }
   };
   $("#rtd").onclick = () => { store.set("rt", null); $("#rtm").textContent = "껐습니다. 종가 기준으로 표시됩니다."; };
+};
+/* 주문 도우미 — 한국투자증권 모의투자 계좌. 계획은 서버가 만들고, 본인이 고른 주문만 두 번 눌러 보낸다 */
+const TRADE = { url: () => { const c = RT.cfg(); return c?.url ? c.url.replace(/\/api\/quote.*$/, "/api/trade") : null; } };
+async function tradeCall(action, body) {
+  const u = TRADE.url(), c = RT.cfg(); if (!u) throw new Error("실시간 설정에서 중계 서버 주소를 먼저 넣어 주세요");
+  const r = await fetch(`${u}?action=${action}`, body ? { method: "POST", headers: { "x-wake-key": c.key || "", "content-type": "application/json" }, body: JSON.stringify(body) }
+    : { headers: { "x-wake-key": c.key || "" } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `오류 ${r.status}`);
+  return j;
+}
+VIEWS.trade = function () {
+  const v = page(`<div class="ph"><div><h1>주문 도우미 <small class="lbl">모의투자</small></h1><p>오늘 추천과 매도 신호로 주문 계획을 만들고, 고른 주문만 한국투자증권 모의투자 계좌로 보냅니다. 주문마다 본인이 확인해야 나갑니다.</p></div></div>
+    <div id="trw"><div class="card empty">계좌를 불러오는 중…</div></div>
+    <details class="card mt tr-help"><summary class="card-h"><h2>처음 설정하기</h2><span class="lbl">펼치기</span></summary><div class="card-b">
+      <ol class="tr-steps">
+        <li>한국투자증권 앱에서 <b>모의투자</b>를 신청합니다. 모의투자 계좌번호(8자리-2자리)를 받습니다.</li>
+        <li>KIS Developers(apiportal.koreainvestment.com)에서 <b>모의투자용 앱키·앱시크릿</b>을 발급받습니다. 실전용 키와 다릅니다.</li>
+        <li>Vercel의 실시간 중계 프로젝트 → Settings → Environment Variables에 <b>KIS_MOCK_APP_KEY</b>, <b>KIS_MOCK_APP_SECRET</b>, <b>KIS_MOCK_ACCOUNT</b>(예: 50123456-01)를 넣고 다시 배포합니다.</li>
+        <li>한도를 바꾸려면 같은 곳에 TRADE_MAX_ORDER(한 번 최대 금액), TRADE_MAX_DAY(하루 매수 합계), TRADE_MAX_POS(최대 종목 수)를 넣습니다. 기본은 100만 원 · 300만 원 · 5종목입니다.</li>
+      </ol>
+      <p class="note">키와 계좌번호는 Vercel에만 두고, 이 사이트나 대화에는 적지 마세요. 이 기능은 모의투자 계좌에만 주문을 보냅니다.</p>
+    </div></details>`);
+  const W = $("#trw", v);
+  const won = x => `${n(Math.round(x))}원`;
+  const load = async () => {
+    let P;
+    try { P = await tradeCall("plan"); } catch (e) { W.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+    const B = P.balance, rows = [...P.sells, ...P.buys];
+    W.innerHTML = `<section class="card"><div class="card-h"><h2>모의투자 계좌</h2><span class="lbl">추천 ${dt(P.asof)} 종가 기준</span></div>
+      <div class="card-b"><div class="tr-kpi num"><span><small>순자산</small><b>${won(B.net || B.total)}</b></span><span><small>예수금</small><b>${won(B.cash)}</b></span><span><small>보유 종목</small><b>${B.hold.length}개</b></span></div></div>
+      ${B.hold.length ? `<div class="card-b flush"><div class="scroll"><table class="tbl"><thead><tr><th class="l">종목</th><th>수량</th><th>평균가</th><th>현재가</th><th>손익</th></tr></thead><tbody>
+        ${B.hold.map(h => `<tr><td class="l"><a href="#stock-${h.code}"><b>${esc(h.name)}</b></a></td><td class="num">${n(h.qty, 0)}</td><td class="num">${n(h.avg)}</td><td class="num">${n(h.price)}</td><td class="num ${cls(h.plPct)}">${pct(h.plPct)}</td></tr>`).join("")}
+      </tbody></table></div></div>` : ""}</section>
+      <section class="card mt"><div class="card-h"><h2>오늘 주문 계획</h2><span class="lbl">한 번 최대 ${won(P.limits.order)} · 하루 매수 최대 ${won(P.limits.day)} · 최대 ${P.limits.pos}종목</span></div>
+      ${rows.length ? `<div class="card-b flush"><div class="scroll"><table class="tbl tr-plan"><thead><tr><th class="l">주문</th><th>수량</th><th>가격</th><th>금액</th><th class="l hide-m">근거</th></tr></thead><tbody>
+        ${rows.map((o, i) => `<tr><td class="l"><label class="tr-ck"><input type="checkbox" data-i="${i}" checked> <b>${o.side === "buy" ? "매수" : "매도"}</b> ${esc(o.name)}</label><div class="lbl show-m">${esc(o.reason)}</div></td>
+          <td class="num"><input class="tr-q num" type="number" min="1" step="1" value="${o.qty}" data-i="${i}"></td>
+          <td class="num">${o.type === "market" ? "시장가" : n(o.price)}</td><td class="num">${won(o.amount)}</td><td class="l hide-m lbl" style="white-space:normal">${esc(o.reason)}</td></tr>`).join("")}
+      </tbody></table></div></div>
+      <div class="card-b"><button class="btn pri" id="trgo" type="button" ${P.open ? "" : "disabled"}>선택한 주문 보내기</button>
+        <p class="note" id="trm" style="margin-top:10px">${P.open ? "한 번 누르면 확인 단계가 나오고, 한 번 더 눌러야 실제로 보냅니다." : "주문은 평일 08:30~15:20에 보낼 수 있습니다. 매수는 전날 종가 +3%까지의 지정가, 매도는 시장가입니다."}</p></div>`
+      : `<div class="card-b"><p class="note">오늘은 낼 주문이 없습니다. 보유 종목에 매도 신호가 없고, 새로 살 추천 종목도 없거나 이미 최대 종목 수만큼 들고 있습니다.</p></div>`}</section>
+      <section class="card mt"><div class="card-h"><h2>오늘 주문 내역</h2><button class="btn" id="trr" type="button">새로고침</button></div><div class="card-b flush" id="tro"><div class="empty">불러오는 중…</div></div></section>`;
+    const orders = async () => { try { const { orders } = await tradeCall("orders");
+      $("#tro").innerHTML = orders.length ? `<div class="scroll"><table class="tbl"><thead><tr><th class="l">시각</th><th class="l">주문</th><th>수량</th><th>가격</th><th>체결</th></tr></thead><tbody>${orders.map(o => `<tr><td class="l num">${o.time.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2")}</td><td class="l"><b>${o.side === "buy" ? "매수" : "매도"}</b> ${esc(o.name)}</td><td class="num">${n(o.qty, 0)}</td><td class="num">${o.price ? n(o.price) : "시장가"}</td><td class="num">${n(o.filled, 0)}${o.filled ? ` · ${n(o.avg)}` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">오늘 낸 주문이 없습니다.</div>`; }
+      catch (e) { $("#tro").innerHTML = `<div class="empty">${esc(e.message)}</div>`; } };
+    orders(); $("#trr").onclick = orders;
+    const go = $("#trgo"); if (!go) return;
+    let armed = false;
+    go.onclick = async () => {
+      const pick = $$(".tr-ck input", W).filter(x => x.checked).map(x => { const o = rows[+x.dataset.i], q = Math.floor(+$(`.tr-q[data-i="${x.dataset.i}"]`, W).value); return { side: o.side, code: o.code, qty: q, price: o.price }; }).filter(o => o.qty > 0);
+      if (!pick.length) { $("#trm").textContent = "보낼 주문을 하나 이상 고르세요."; return; }
+      if (!armed) { armed = true; go.textContent = `모의투자 계좌로 ${pick.length}건 보내기 — 한 번 더 누르면 전송`; $("#trm").textContent = "확인 단계입니다. 10초 안에 다시 누르지 않으면 취소됩니다."; setTimeout(() => { if (armed) { armed = false; go.textContent = "선택한 주문 보내기"; } }, 10000); return; }
+      armed = false; go.disabled = true; go.textContent = "보내는 중…";
+      try { const { results } = await tradeCall("order", { confirm: "모의투자 주문", orders: pick });
+        $("#trm").innerHTML = results.map(r => `${r.ok ? "접수" : "실패"} · ${r.side === "buy" ? "매수" : "매도"} ${esc(rows.find(o => o.code === r.code)?.name || r.code)} ${n(r.qty, 0)}주 — ${esc(r.msg || "")}`).join("<br>");
+        go.textContent = "보냈습니다"; orders(); }
+      catch (e) { $("#trm").textContent = `보내지 못했습니다: ${e.message}`; go.disabled = false; go.textContent = "선택한 주문 보내기"; }
+    };
+  };
+  load();
 };
 const cardF = (title, right, body, extra = "") => `<section class="card ${extra}"><div class="card-h"><h2>${title}</h2>${right || ""}</div><div class="card-b flush">${body}</div></section>`;
 function miniLines(arrs, colors, h = 110, widths = []) {

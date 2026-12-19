@@ -730,6 +730,11 @@ def build_rec(rt: dict | None, lst, src, prices: dict, demo: bool, sx: dict | No
         tr.to_csv(path, index=False)
     else:
         path.unlink(missing_ok=True)
+    try:                                   # 주문 도우미용: 최근 추천 종목별 매도 규칙 발동 여부 (공개 데이터, 계좌 정보 없음)
+        ex_ = track.exit_signals(tr, {**prices, **extra})
+        dump("exits.json", {"asof": day, "by": ex_})
+    except Exception as e:
+        log("매도 신호 실패", e)
     out = track.summary(tr)
     try:
         kos = src.index("KOSPI", days=500)["Close"]

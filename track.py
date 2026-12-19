@@ -167,3 +167,44 @@ def history(tr: pd.DataFrame, prices: dict, kospi: pd.Series | None = None, days
                 kp[d] = [round((float(v) / float(base.iloc[-1]) - 1) * 100, 2) for v in k]
     return {"dates": dates, "rows": out, "kospi": kp,
             "cols": ["code", "name", "h", "rank", "ref", "target", "stop", "status", "ret", "exit", "path", "hi", "lo", "now"]}
+
+
+def exit_signals(tr: pd.DataFrame, prices: dict, lookback_days: int = 120) -> dict:
+    """최근 매매 기법 추천 종목마다, 그 기법의 매도 규칙이 오늘 종가까지 발동했는지 계산한다 (주문 도우미의 매도 근거).
+    매도 규칙은 백테스트와 같다: 종가가 손절가 이하, 5일선 회복(반등형) / 10·20일선 이탈(추세형), 또는 최대 보유일 경과.
+    결과: {code: {"reason", "since"(발동일), "setup", "date"(추천일), "stop"}} — 계좌 정보는 없음(공개 데이터)."""
+    out = {}
+    if tr is None or not len(tr):
+        return out
+    tr = tr.copy()
+    tr["date"] = tr["date"].astype(str)
+    cut = (pd.Timestamp.today() - pd.Timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+    rows = tr[(tr.date >= cut)].sort_values("date")
+    for _, r in rows.iterrows():
+        rule = _rule_of(r.src)
+        df = prices.get(str(r.code))
+        if not rule or df is None or not len(df):
+            continue
+        kind, hmax = rule[0], rule[1]
+        cl = df.Close.astype(float)
+        after = df[df.index > pd.Timestamp(r.date)]
+        if not len(after):
+            continue
+        mav = {"ma5": cl.rolling(5).mean(), "ma10": cl.rolling(10).mean(), "ma20": cl.rolling(20).mean()}.get(kind)
+        reason, since = None, None
+        for k, (t, row) in enumerate(after.iloc[:hmax].iterrows(), 1):
+            if pd.notna(r.stop) and row.Close <= float(r.stop):
+                reason, since = "손절가 이하 종가", t
+                break
+            if mav is not None and pd.notna(mav.get(t)):
+                if kind == "ma5" and row.Close > mav[t]:
+                    reason, since = "5일선 회복", t
+                    break
+                if kind in ("ma10", "ma20") and row.Close < mav[t]:
+                    reason, since = ("10일선 이탈" if kind == "ma10" else "20일선 이탈"), t
+                    break
+        if reason is None and len(after) >= hmax:
+            reason, since = f"최대 보유 {hmax}거래일 경과", after.index[hmax - 1]
+        out[str(r.code)] = {"reason": reason, "since": str(pd.Timestamp(since).date()) if since is not None else None,
+                            "setup": str(r.src), "date": str(r.date), "stop": None if pd.isna(r.stop) else round(float(r.stop))}
+    return out
