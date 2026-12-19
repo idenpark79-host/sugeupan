@@ -72,7 +72,7 @@
   ],
   "flow": [
    false,
-   1.31,
+   1.29,
    3
   ],
   "flag": [
@@ -94,6 +94,16 @@
    false,
    3.14,
    7
+  ],
+  "darvas": [
+   true,
+   0.98,
+   1
+  ],
+  "stage2": [
+   false,
+   0.63,
+   0
   ],
   "saucer": [
    false,
