@@ -10,6 +10,7 @@
 //   TRADE_MAX_ORDER (기본 1,000,000원)     : 한 번 주문 최대 금액
 //   TRADE_MAX_DAY   (기본 3,000,000원)     : 하루 매수 주문 합계 최대 금액
 //   TRADE_MAX_POS   (기본 5)               : 동시에 들고 있을 최대 종목 수
+//   TRADE_MAX_ETF   (기본 3,000,000원)     : 하루 지수 ETF(KODEX 200) 매수 최대 금액
 const VTS = "https://openapivts.koreainvestment.com:29443";
 const SITE = process.env.SITE_URL || "https://idenpark79-host.github.io/sugeupan";
 const KEY = () => process.env.KIS_MOCK_APP_KEY, SECRET = () => process.env.KIS_MOCK_APP_SECRET;
@@ -17,6 +18,7 @@ const LIM = () => ({
   order: Number(process.env.TRADE_MAX_ORDER || 1000000),
   day: Number(process.env.TRADE_MAX_DAY || 3000000),
   pos: Number(process.env.TRADE_MAX_POS || 5),
+  etf: Number(process.env.TRADE_MAX_ETF || 3000000),
 });
 let TOKEN = null, EXP = 0, PENDING = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -95,7 +97,10 @@ async function siteJSON(name) {
   return r.json();
 }
 
-// 오늘 낼 주문 계획: ① 보유 종목 중 매도 규칙이 발동한 것 → 전량 시장가 매도 ② 오늘 추천 중 안 가진 종목 → 균등 금액 지정가 매수
+// 오늘 낼 주문 계획 (20년 재연으로 고른 규칙)
+// ① 보유 종목 중 매도 규칙이 발동한 것 → 전량 시장가 매도
+// ② 오늘 추천 중 안 가진 종목 → 종목마다 정한 비중(순자산 7% 이내, 손절 거리 기준 위험 0.6%)으로 전날 종가 +1% 지정가 매수
+// ③ 지수 ETF: 사이트가 '담을 때'로 표시하면 남는 현금으로 KODEX 200 매수, 아니면 보유분 전량 매도
 async function plan() {
   const [bal, rec, ex] = await Promise.all([balance(), siteJSON("rec.json"), siteJSON("exits.json").catch(() => ({ by: {} }))]);
   const L = LIM(), held = new Map(bal.hold.map(h => [h.code, h]));
@@ -103,17 +108,31 @@ async function plan() {
     side: "sell", code: h.code, name: h.name, qty: h.sellable, type: "market", price: 0,
     reason: `${ex.by[h.code].reason} (${ex.by[h.code].since})`, amount: h.qty * h.price }));
   const picks = (rec.sx?.picks || []).filter(p => !held.has(p.code));
-  const slots = Math.max(0, L.pos - (bal.hold.length - sells.length));
-  const per = Math.min(L.order, Math.floor((bal.net || bal.total || bal.cash) / L.pos));
+  const etfCode = rec.sx?.etf?.code || "069500";
+  const stockHold = bal.hold.filter(h => h.code !== etfCode).length;
+  const slots = Math.max(0, L.pos - (stockHold - sells.filter(x => x.code !== etfCode).length));
+  const net = bal.net || bal.total || bal.cash;
+  const per = Math.min(L.order, Math.floor(net * 0.07));
   const buys = [];
   for (const p of picks.slice(0, slots)) {
-    const px = tickDown(p.close * 1.03);                             // 전날 종가 +3%까지만 — 크게 뜬 갭 추격 방지
-    const qty = Math.floor(per / px);
+    const px = tickDown(p.close * 1.01);                             // 전날 종가 +1%까지만 (크게 뜬 갭은 추격하지 않음)
+    const qty = Math.floor(Math.min(per, net * (p.w || 7) / 100) / px);
     if (qty < 1) continue;
     buys.push({ side: "buy", code: p.code, name: p.name, qty, type: "limit", price: px, amount: qty * px,
       reason: `${(rec.sx.book?.[p.setup]?.name) || p.setup} · 손절 ${p.stop?.toLocaleString?.() ?? p.stop}원`, stop: p.stop, setup: p.setup });
   }
-  return { asof: rec.asof, exitsAsof: ex.asof, sells, buys, balance: bal, limits: L, open: marketOpen(), per };
+  const E = rec.sx?.etf, eh = held.get(E?.code || "069500");
+  if (E?.on && E.close > 0) {
+    const reserve = buys.reduce((s, b) => s + b.amount, 0) * 1.01;
+    const room = Math.min(L.etf, Math.max(0, (bal.cash || 0) - reserve));
+    const px = tickDown(E.close * 1.01), qty = Math.floor(room / px);
+    if (qty > 0) buys.push({ side: "buy", code: E.code, name: E.name, qty, type: "limit", price: px, amount: qty * px, etf: true,
+      reason: `상승장 확인 (코스피 60일 ${E.r60 > 0 ? "+" : ""}${E.r60}%, 20일선 위 종목 ${E.breadth}%)` });
+  } else if (eh && eh.sellable > 0) {
+    sells.push({ side: "sell", code: eh.code, name: eh.name, qty: eh.sellable, type: "market", price: 0, etf: true,
+      reason: "상승장 조건이 풀려 지수 ETF 정리", amount: eh.qty * eh.price });
+  }
+  return { asof: rec.asof, exitsAsof: ex.asof, sells, buys, balance: bal, limits: L, open: marketOpen(), per, etf: E || null };
 }
 
 async function place(list, confirm) {
@@ -123,6 +142,8 @@ async function place(list, confirm) {
   const [bal, rec, done] = await Promise.all([balance(), siteJSON("rec.json"), todayOrders()]);
   const held = new Map(bal.hold.map(h => [h.code, h]));
   const pickSet = new Set((rec.sx?.picks || []).map(p => p.code));
+  const E = rec.sx?.etf;
+  let dayEtf = 0;
   let dayBuy = done.filter(o => o.side === "buy").reduce((s, o) => s + o.qty * o.price, 0);
   const out = [];
   for (const o of (list || []).slice(0, 12)) {
@@ -132,19 +153,23 @@ async function place(list, confirm) {
       if (o.side === "sell") {
         const h = held.get(code);
         if (!h || qty > h.sellable) throw new Error("보유 수량보다 많이 팔 수 없습니다");
+      } else if (o.side === "buy" && E?.on && code === E.code) {
+        if (!(price > 0)) throw new Error("매수는 지정가만 가능합니다");
+        if (dayEtf + qty * price > L.etf) throw new Error(`지수 ETF 하루 한도 ${L.etf.toLocaleString()}원 초과`);
+        dayEtf += qty * price;
       } else if (o.side === "buy") {
         if (!pickSet.has(code)) throw new Error("오늘 추천 종목만 살 수 있습니다");
         if (!(price > 0)) throw new Error("매수는 지정가만 가능합니다");
         const amt = qty * price;
         if (amt > L.order) throw new Error(`한 번 주문 한도 ${L.order.toLocaleString()}원 초과`);
         if (dayBuy + amt > L.day) throw new Error(`하루 매수 한도 ${L.day.toLocaleString()}원 초과`);
-        if (!held.has(code) && held.size >= L.pos) throw new Error(`최대 보유 종목 수 ${L.pos}개 초과`);
+        if (!held.has(code) && [...held.keys()].filter(c => c !== (E?.code || "069500")).length >= L.pos) throw new Error(`최대 보유 종목 수 ${L.pos}개 초과`);
       } else throw new Error("매수·매도 구분이 없습니다");
       const sell = o.side === "sell";
       const body = { ...a, PDNO: code, ORD_DVSN: sell ? "01" : "00", ORD_QTY: String(qty), ORD_UNPR: sell ? "0" : String(price),
         EXCG_ID_DVSN_CD: "KRX", SLL_TYPE: sell ? "01" : "", CNDT_PRIC: "" };
       const j = await kis("/uapi/domestic-stock/v1/trading/order-cash", sell ? "VTTC0011U" : "VTTC0012U", { body });
-      if (!sell) { dayBuy += qty * price; held.set(code, { code, sellable: 0 }); }
+      if (!sell && !(E?.on && code === E.code)) { dayBuy += qty * price; held.set(code, { code, sellable: 0 }); }
       out.push({ code, side: o.side, qty, price, ok: true, no: j.output?.ODNO, time: j.output?.ORD_TMD, msg: j.msg1 });
     } catch (e) {
       out.push({ code, side: o.side, qty, price, ok: false, msg: String(e.message || e) });

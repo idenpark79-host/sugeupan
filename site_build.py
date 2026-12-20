@@ -832,8 +832,22 @@ def main():
         log("매매 기법 검증·오늘 신호")
         try:
             import setups
+            try:
+                kos_ = src.index("KOSPI", days=420)["Close"]
+            except Exception:
+                kos_ = None
             sx = setups.build(ext_prices, dict(zip(lst.Code, lst.Marcap)), dict(zip(lst.Code, lst.Name)),
-                              flows=None if (src.demo or src.sample_flow) else scan_flows, ops=(rt or {}).get("ops"), log=log)
+                              flows=None if (src.demo or src.sample_flow) else scan_flows, ops=(rt or {}).get("ops"), log=log,
+                              markets=dict(zip(lst.Code, lst.Market)) if "Market" in lst.columns else None, kospi=kos_)
+            if sx.get("etf"):
+                try:
+                    if src.demo:
+                        sx["etf"]["close"] = 35000
+                    else:
+                        import FinanceDataReader as fdr
+                        sx["etf"]["close"] = float(fdr.DataReader(setups.POLICY["etf"], (pd.Timestamp.today() - pd.Timedelta(days=14)).strftime("%Y-%m-%d"))["Close"].iloc[-1])
+                except Exception as e:
+                    log("ETF 가격 실패", e)
             diag = {"ok": True, "asof": sx["asof"], "regime": sx["regime"], "picks": [[p["code"], p["name"], p["setup"]] for p in sx["picks"]],
                     "book": {k: [b["ok"], b["edge"], b["count"]] for k, b in sx["book"].items()}}
         except Exception as e:

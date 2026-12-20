@@ -285,7 +285,36 @@ def _stat(r, dy):
             "worst": round(float(np.percentile(r, 5)) * 100, 1)}
 
 
-def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops: dict | None = None, log=print, top=12):
+# 운용 정책 — 20년(2007~2026) 재연 결과: 상장폐지 종목·연도별 거래세·상하한가를 넣고 3,000가지 경우를 비교해
+# 두 반쪽(2007~2016, 2017~2026) 모두에서 나았던 설정만 골랐다 (tools/sim_grid.py, tools/sim_final.py)
+# · 기법: 반등형(낙폭과대·2일 RSI·RSI 30 회복·기준봉 눌림목)만. 돌파·패턴형은 20년 평균이 무작위보다 못했음
+# · 종목: 유가증권시장(코스피)만. 코스닥을 넣으면 최대 낙폭이 두 배로 커졌음
+# · 반등형은 가격 손절을 좁게 두지 않음(5일선 회복·최대 10거래일로 정리, 재난 대비 -25%만)
+# · 종목당 순자산 7% 이내, 손절 거리 기준 위험 0.6%, 최대 5종목, 매수는 전날 종가 +1% 지정가
+# · 지수 ETF: 코스피 60일 +5% 넘게 오르고, 20일선 위 종목이 절반 이상이며, 코스피가 200일선 위일 때만 남는 현금을 담음
+POLICY = {"families": {"dip", "rsi2", "rsi30", "pull"}, "rev_keys": {"dip", "rsi2", "rsi30"}, "kospi_only": True,
+          "rev_stop": .25, "per": .07, "risk": .006, "slots": 5, "limit": .01, "etf": "069500", "etf_name": "KODEX 200"}
+
+
+def etf_state(kospi, C=None):
+    """지수 ETF를 담을 때인지: 코스피 60거래일 수익률 > +5%, 20일선 위 종목 비율 ≥ 50%, 코스피 > 200일선."""
+    try:
+        k = pd.Series(kospi).dropna().astype(float)
+        r60 = float(k.iloc[-1] / k.iloc[-61] - 1)
+        ma200 = float(k.iloc[-200:].mean())
+        br = None
+        if C is not None:
+            m20 = C.rolling(20, min_periods=20).mean()
+            br = float((C.iloc[-1] > m20.iloc[-1]).sum() / max(1, C.iloc[-1].notna().sum()))
+        on = bool(r60 > .05 and k.iloc[-1] > ma200 and (br is None or br >= .5))
+        return {"on": on, "r60": round(r60 * 100, 1), "above200": bool(k.iloc[-1] > ma200), "breadth": None if br is None else round(br * 100),
+                "code": POLICY["etf"], "name": POLICY["etf_name"]}
+    except Exception:
+        return None
+
+
+def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops: dict | None = None, log=print, top=12,
+          markets: dict | None = None, kospi=None):
     P = _panel(prices, caps, flows)
     X = _signals(P)
     nd = len(P["idx"])
@@ -342,16 +371,23 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
     C, ma, atr = P["C"], X["ma"], X["atr"]
     j_of = {c: j for j, c in enumerate(P["codes"])}
     seen = set()
-    order = sorted([k for k, b in book.items() if b["ok"]], key=lambda k: -(book[k]["edge"] or 0))
+    for k_, b_ in book.items():
+        b_["policy"] = k_ in POLICY["families"]
+    order = sorted([k for k, b in book.items() if b["ok"] and b["policy"]], key=lambda k: -(book[k]["edge"] or 0))
     for key in order:
         b = book[key]
         kind, hmax, ks, cap_s = RULES[b["rule"]][:4]
         cand = []
         for code in b["today"]:
+            if POLICY["kospi_only"] and markets and markets.get(code) != "KOSPI":
+                continue
             j = j_of[code]
             px = float(C.iloc[-1, j])
             a = float(atr.iloc[-1, j]) if np.isfinite(atr.iloc[-1, j]) else px * .03
             stop = max(px - ks * a, px * (1 - cap_s))
+            w = min(POLICY["per"], POLICY["risk"] / max(.02, 1 - stop / px))      # 순자산 대비 비중(손절 거리 기준 위험 0.6%)
+            if key in POLICY["rev_keys"]:
+                stop = px * (1 - POLICY["rev_stop"])                             # 반등형: 재난 대비 손절만
             m5, m20 = float(ma[5].iloc[-1, j]), float(ma[20].iloc[-1, j])
             if kind == "ma5":
                 tgt, tlab = max(m5, px * 1.01), "5일선"
@@ -401,7 +437,7 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
                          "target": round(tgt) if tgt else None, "target_lab": tlab,
                          "target_pct": round((tgt / px - 1) * 100, 1) if tgt else None,
                          "target2": round(t2) if t2 else None, "target2_lab": t2lab,
-                         "why": why, "score": score, "amt": float(amt20[-1, j]), "q": int(X["q"].iloc[-1, j])})
+                         "why": why, "score": score, "amt": float(amt20[-1, j]), "q": int(X["q"].iloc[-1, j]), "w": round(w * 100, 1)})
         if key == "dip":
             cand.sort(key=lambda x: (-x["q"], -(x["score"] or 0), -x["amt"]))
         else:
@@ -423,5 +459,6 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
         mm = None
     return {"asof": str(P["idx"][-1].date()), "regime": now_reg, "m": mm,
             "regime_lab": {"on": "상승장", "mid": "혼조", "off": "하락장"}[now_reg],
-            "book": book, "base": base_cache, "picks": today,
+            "book": book, "base": base_cache, "picks": today, "policy": {k: (sorted(v) if isinstance(v, set) else v) for k, v in POLICY.items()},
+            "etf": etf_state(kospi, C) if kospi is not None else None,
             "rules": {k: v[4] for k, v in RULES.items()}}
