@@ -34,6 +34,12 @@ jobs:
           path: cache20
           key: wake-cache20-none
           restore-keys: wake-cache20-
+      - name: 분봉 캐시 가져오기
+        uses: actions/cache/restore@v4
+        with:
+          path: cache_intra
+          key: wake-intra-none
+          restore-keys: wake-intra-
       - name: 실데이터 검증
         env:
           KRX_ID: ${{ secrets.KRX_ID }}
@@ -46,6 +52,12 @@ jobs:
         with:
           path: cache20
           key: wake-cache20-${{ github.run_id }}
+      - name: 분봉 캐시 저장
+        if: always() && hashFiles('cache_intra/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: cache_intra
+          key: wake-intra-${{ github.run_id }}
       - name: 결과 저장 (research-results 브랜치)
         if: always()
         run: |
