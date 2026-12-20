@@ -82,24 +82,6 @@
   ]
  },
  "hyp": {
-  "A": {
-   "per_up": 0.13,
-   "per_side": 0.07,
-   "per_down": 0.07,
-   "slots_up": 5,
-   "slots_side": 5,
-   "slots_down": 5,
-   "fam_up": "rev",
-   "fam_side": "rev",
-   "fam_down": "rev",
-   "etf_up": 1,
-   "etf_side": 0,
-   "etf_down": 0,
-   "etf_cond": "breadth200",
-   "rev_stop": 0.35,
-   "hmax_rev": 15,
-   "cash_yield": 1
-  },
   "B": {
    "per_up": 0.07,
    "per_side": 0.04,
@@ -136,8 +118,8 @@
    "hmax_rev": 15,
    "cash_yield": 1
   },
-  "ABC": {
-   "per_up": 0.13,
+  "BC": {
+   "per_up": 0.07,
    "per_side": 0.04,
    "per_down": 0.1,
    "slots_up": 5,
@@ -148,6 +130,42 @@
    "fam_down": "rev",
    "etf_up": 1,
    "etf_side": 0,
+   "etf_down": 0,
+   "etf_cond": "breadth200",
+   "rev_stop": 0.35,
+   "hmax_rev": 15,
+   "cash_yield": 1
+  },
+  "BC_etf": {
+   "per_up": 0.07,
+   "per_side": 0.04,
+   "per_down": 0.1,
+   "slots_up": 5,
+   "slots_side": 3,
+   "slots_down": 5,
+   "fam_up": "rev",
+   "fam_side": "dip_rsi2",
+   "fam_down": "rev",
+   "etf_up": 1,
+   "etf_side": 0.3,
+   "etf_down": 0,
+   "etf_cond": "breadth200",
+   "rev_stop": 0.35,
+   "hmax_rev": 15,
+   "cash_yield": 1
+  },
+  "C_etf": {
+   "per_up": 0.07,
+   "per_side": 0.07,
+   "per_down": 0.1,
+   "slots_up": 5,
+   "slots_side": 5,
+   "slots_down": 5,
+   "fam_up": "rev",
+   "fam_side": "rev",
+   "fam_down": "rev",
+   "etf_up": 1,
+   "etf_side": 0.3,
    "etf_down": 0,
    "etf_cond": "breadth200",
    "rev_stop": 0.35,
