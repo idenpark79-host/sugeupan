@@ -23,6 +23,7 @@ t0 = time.time()
 log = lambda *a: print(f"[{time.time() - t0:6.0f}s]", *a, flush=True)
 DEMO = bool(os.environ.get("DEMO"))
 YEARS = int(os.environ.get("SIM_YEARS", 22))
+ADOPT_DAYS = int(float(os.environ.get("ADOPT_YEARS", 10)) * 245)      # 사이트는 10년치 시세로 채택을 판정하므로 같은 길이의 창
 CAP = 10_000_000
 BUY_C, SELL_C, ETF_C = .0005, .0025, .0005
 HOLD = ("2007-01-01", "2016-12-31")          # 봉인 구간
@@ -146,17 +147,38 @@ def fred(sid):
         s = pd.Series(base_ * np.exp(np.cumsum(r_.normal(0, .01, 9000))), index=pd.bdate_range("2004-01-01", periods=9000))
         return s
     import requests
-    for a in range(3):
+    YF = {"VIXCLS": "^VIX", "NASDAQCOM": "^IXIC", "DEXKOUS": "KRW=X", "DGS10": "^TNX", "DCOILWTICO": "CL=F"}
+    for a in range(4):                                   # FRED: 사람 브라우저처럼 요청, 실패하면 간격을 늘려 재시도
         try:
-            t = requests.get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}", timeout=60).text
+            time.sleep(3 + 10 * a)
+            t = requests.get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}", timeout=60,
+                             headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15",
+                                      "Accept": "text/csv,*/*"}).text
             df = pd.read_csv(io.StringIO(t))
+            if df.shape[1] < 2:
+                raise ValueError("csv 아님: " + t[:60].replace("\n", " "))
+            df = df.iloc[:, :2]
             df.columns = ["d", "v"]
             s = pd.to_numeric(df.v, errors="coerce")
             s.index = pd.to_datetime(df.d)
-            return s.dropna()
+            s = s.dropna()
+            if len(s) > 500:
+                return s
         except Exception as e:
-            log("FRED 실패", sid, a, str(e)[:80])
-            time.sleep(5)
+            log("FRED 실패", sid, a, str(e)[:100])
+    if sid in YF:                                        # 대체: 야후 파이낸스 (같은 지표, ^TNX는 10배 단위 아님 → %)
+        try:
+            import yfinance as yf
+            d_ = yf.download(YF[sid], start="2004-01-01", progress=False, auto_adjust=False)
+            s = d_["Close"]
+            s = s.iloc[:, 0] if isinstance(s, pd.DataFrame) else s
+            s.index = pd.to_datetime(s.index).tz_localize(None)
+            s = s.dropna()
+            if len(s) > 500:
+                log("대체 자료 사용", sid, YF[sid], len(s))
+                return s
+        except Exception as e:
+            log("야후 실패", sid, str(e)[:100])
     return None
 
 
@@ -190,7 +212,10 @@ breadth = ((C > ma[20]).sum(axis=1) / C.notna().sum(axis=1)).values
 kvol = np.nan_to_num(pd.Series(kret).rolling(20).std().values * np.sqrt(245), nan=0)
 _liq = (pd.DataFrame(amt20).shift(1) >= 3e9).values
 _r1 = np.vstack([np.full(len(cols), np.nan), Cv[1:] / Cv[:-1] - 1])
-ew_ret = np.nan_to_num(np.nanmean(np.where(_liq & np.isfinite(_r1) & (np.abs(_r1) < .35), _r1, np.nan), axis=1))   # 거래 가능한 종목 동일가중
+_bad = (_r1 <= -.25) & (np.vstack([_r1[1:], np.full(len(cols), np.nan)]) >= .25)
+_bad = _bad | np.vstack([np.zeros(len(cols), bool), _bad[:-1]])
+BAD_TICKS = {str(y): int(n) for y, n in pd.Series((_bad & _liq).sum(axis=1), index=idx).groupby(idx.year).sum().items()}
+ew_ret = np.nan_to_num(np.nanmean(np.where(_liq & np.isfinite(_r1) & ~_bad & (np.abs(_r1) <= .31), _r1, np.nan), axis=1))   # 거래 가능한 종목 동일가중
 
 MAC = {}
 for sid in ("VIXCLS", "NASDAQCOM", "DEXKOUS", "DGS10", "BAA10Y", "DCOILWTICO"):
@@ -279,13 +304,14 @@ for key, sig in X["S"].items():
 log("신호 결과", len(SIG))
 
 
-def adopt(m0):
+def adopt(m0, win=None):
+    win = ADOPT_DAYS if win is None else win
     base = {}
     for rule in SX.RULES:
         if ("_base", rule) not in SIG:
             continue
         d, r, dy, rg, yr = SIG[("_base", rule)]
-        k_ = d + dy < m0
+        k_ = (d + dy < m0) & ((d >= m0 - win) if win else True)
         base[rule] = {"all": SX._stat(r[k_], dy[k_]), **{g: SX._stat(r[k_ & (rg == g)], dy[k_ & (rg == g)]) for g in G}}
     res = {}
     for key, s_ in SX.SETUPS.items():
@@ -293,7 +319,7 @@ def adopt(m0):
         if (key, rule) not in SIG or rule not in base:
             continue
         d, r, dy, rg, yr = SIG[(key, rule)]
-        k_ = d + dy < m0
+        k_ = (d + dy < m0) & ((d >= m0 - win) if win else True)
         if k_.sum() < 40:
             continue
         st = {"all": SX._stat(r[k_], dy[k_]), **{g: SX._stat(r[k_ & (rg == g)], dy[k_ & (rg == g)]) for g in G}}
@@ -317,16 +343,21 @@ month_first = {}
 for t in range(d0 - 1, d1 + 1):
     month_first.setdefault((idx[t].year, idx[t].month), t)
 OKM = {ym: adopt(t) for ym, t in month_first.items()}
+OKM_EXP = {ym: adopt(t, 0) for ym, t in month_first.items()}
 log("기간", idx[d0].date(), "~", idx[d1].date(), "· 월별 채택", len(OKM), "· 첫 달 채택 수", len(OKM[min(OKM)]))
 _SV = {k_: v.fillna(False).values for k_, v in X["S"].items() if k_ in SX.SETUPS}
 _PICKS = {}
 
 
-def picks(t):
-    if t in _PICKS:
-        return _PICKS[t]
+_PICKS_EXP = {}
+
+
+def picks(t, expand=False):
+    cache = _PICKS_EXP if expand else _PICKS
+    if t in cache:
+        return cache[t]
     g = str(reg[t])
-    okg = OKM[(idx[t].year, idx[t].month)]
+    okg = (OKM_EXP if expand else OKM)[(idx[t].year, idx[t].month)]
     keys = sorted([k_ for (k_, gg) in okg if gg == g], key=lambda k_: -okg[(k_, g)])
     out, seen = [], set()
     for k_ in keys:
@@ -349,8 +380,8 @@ def picks(t):
             n_ += 1
             if n_ >= 5:
                 break
-    _PICKS[t] = out[:12]
-    return _PICKS[t]
+    cache[t] = out[:12]
+    return cache[t]
 
 
 def tick_down(p):
@@ -497,7 +528,7 @@ def run(cfg):
             invested_after = val - sum(p["qty"] * (Cv[t, p["j"]] if np.isfinite(Cv[t, p["j"]]) else 0) for p in p_sells)
             room = max(0.0, cap_f * eq - invested_after)
             slots = slots_max - (len(posl) - len(p_sells))
-            for pk in picks(t):
+            for pk in picks(t, bool(cfg.get("adopt_expand"))):
                 if slots <= 0 or room <= 0:
                     break
                 if pk["code"] in held:
@@ -651,6 +682,7 @@ SINGLE = [
     {"key": "intraday_stop", "name": "⑥ 장중 손절(손절가 닿으면 바로, 갭 하락은 시가) (ChatGPT)", "intraday_stop": True},
     {"key": "macro", "name": "대외 변수 묶음(원/달러·유가·금리·신용·VIX·나스닥) (ChatGPT B표)", "macro": True, "shock": True},
     {"key": "sector", "name": "업종 추세: 추세형은 업종 60일 수익률 상위 절반만 (트렌드)", "sector": True},
+    {"key": "adopt_expand", "name": "참고: 기법 채택에 2005년부터 누적 자료 사용 (사이트는 최근 10년)", "adopt_expand": True},
     # ChatGPT 2차 제안 (10년 결과를 보고 만든 규칙, 20년 결과를 보기 전에 고정)
     {"key": "stage", "name": "단계적 축소: 손절 거리 60% 하락 시 절반 매도 (ChatGPT 2차)", "stage": True},
     {"key": "timestop", "name": "시간 손절: 5일간 +2% 못 가고 5일째 -5% 이하면 정리 (ChatGPT 2차)", "timestop": True},
@@ -727,7 +759,7 @@ for v in SINGLE:
     evaluate(v.pop("key"), v)
 # 묶음 규칙: 설계 구간(2017~2026)에서 샤프 +0.03 이상, 칼마 비율도 기준 이상인 규칙만 자동 선택 (봉인 구간은 보지 않음)
 bd = base["design"]
-chosen = [v for v in SINGLE if res[v["key"]]["design"] and (res[v["key"]]["design"]["sharpe"] or 0) >= (bd["sharpe"] or 0) + .03
+chosen = [v for v in SINGLE if not v["key"].startswith("adopt_") and res[v["key"]]["design"] and (res[v["key"]]["design"]["sharpe"] or 0) >= (bd["sharpe"] or 0) + .03
           and (res[v["key"]]["design"]["calmar"] or -9) >= (bd["calmar"] or -9)]
 combo = {"name": "묶음: " + " + ".join(v["key"] for v in chosen)}
 for v in chosen:
@@ -744,6 +776,6 @@ for nm_, (a, b) in (("hold", (a_h, b_h)), ("design", (a_d, b_d))):
 out = {"period": [str(idx[d0].date()), str(idx[d1].date())], "hold": HOLD, "design": DESIGN, "stocks": len(cols), "delisted": int(dl_cols.sum()),
        "macro": {k_: [str(v.index[0].date()), str(v.index[-1].date())] for k_, v in MAC.items()}, "sector": SECT is not None,
        "phase_days_hold": pd.Series(phase_now[a_h - 1:b_h]).value_counts().to_dict(), "phase_days_design": pd.Series(phase_now[a_d - 1:b_d]).value_counts().to_dict(),
-       "chosen": [v["key"] for v in chosen], "variants": res}
+       "chosen": [v["key"] for v in chosen], "bad_ticks": BAD_TICKS, "adopt_years": ADOPT_DAYS / 245, "variants": res}
 json.dump(out, open(OUT / "sim20.json", "w"), ensure_ascii=False, indent=1, default=str)
 log("끝")
