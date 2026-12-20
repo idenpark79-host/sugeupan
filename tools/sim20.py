@@ -543,7 +543,8 @@ def run(cfg):
         p_buys = []
         if t < d1:
             held = {p["code"] for p in posl}
-            slots_max, per_f, cap_f = cfg["slots"], cfg["per"], 1.0
+            slots_max, per_f, cap_f = cfg.get(f"slots_{ph}", cfg["slots"]), cfg.get(f"per_{ph}", cfg["per"]), 1.0   # 국면별 손잡이
+            fam_now = cfg.get(f"fam_{ph}", cfg.get("fam"))
             if cfg.get("bull") and str(reg[t]) == "on" and k200_up[t] and breadth[t] >= .6:
                 slots_max = cfg["bull"]
             if cfg.get("size_phase"):
@@ -563,6 +564,8 @@ def run(cfg):
             invested_after = val - sum(p["qty"] * (Cv[t, p["j"]] if np.isfinite(Cv[t, p["j"]]) else 0) for p in p_sells)
             room = max(0.0, cap_f * eq - invested_after)
             slots = slots_max - (len(posl) - len(p_sells))
+            if fam_now == "none":
+                slots = 0
             if cfg.get("seasonal") and idx[t].month == 12 and idx[t].day >= 15:
                 slots = 0                                 # 연말 대주주 양도세 회피 매물 구간엔 신규 매수 쉼
             for pk in picks(t, bool(cfg.get("adopt_expand"))):
@@ -570,7 +573,7 @@ def run(cfg):
                     break
                 if pk["code"] in held:
                     continue
-                if cfg.get("fam") and not FAM[cfg["fam"]](pk["setup"]):
+                if fam_now and not FAM[fam_now](pk["setup"]):
                     continue
                 if cfg.get("mkt") == "KOSPI" and IS_KQ[pk["j"]]:
                     continue
@@ -594,13 +597,20 @@ def run(cfg):
                 room -= amt
                 slots -= 1
             want = bool(cfg.get("park")) and ph == "up" and not (cfg.get("macro") and flags) and not (cfg.get("cap200") and below200[t])
+            etf_frac = None
+            if "etf_up" in cfg:                                   # 국면별 지수 ETF 목표 비중
+                etf_frac = float(cfg.get(f"etf_{ph}", 0) or 0)
+                okc = cfg.get("etf_cond", "none") != "breadth200" or (breadth[t] >= .5 and not below200[t])
+                want = etf_frac > 0 and okc
             if cfg.get("park_breadth"):
                 want = want and breadth[t] >= .5 and not below200[t]
-            core = bool(cfg.get("core200")) and not want and not below200[t] and breadth[t] >= .5 and ph != "down"
+            core = bool(cfg.get("core200")) and etf_frac is None and not want and not below200[t] and breadth[t] >= .5 and ph != "down"
             want = want or core
             reserve = sum(b["amt"] for b in p_buys) * 1.01
             if want:
                 tgt = max(0.0, cash + etf - reserve)              # 기본: 남는 현금 전부
+                if etf_frac is not None:
+                    tgt = min(tgt, etf_frac * eq)
                 if core:                                          # 코어: 200일선 위·확산도 50%↑면 순자산 일정 비율을 지수 ETF로
                     tgt = min(tgt, cfg["core200"] * eq)
                 if cfg.get("etf_cap"):                            # ChatGPT: min(남는 현금의 50%, 순자산 30%), 주식+ETF 80% 이하

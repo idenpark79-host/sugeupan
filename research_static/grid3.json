@@ -1,0 +1,177 @@
+{
+ "by": "ChatGPT 설계 (2026-12-20)",
+ "grid": {
+  "per_up": [
+   0.07,
+   0.1,
+   0.13,
+   0.16
+  ],
+  "per_side": [
+   0.04,
+   0.07,
+   0.1
+  ],
+  "per_down": [
+   0.05,
+   0.07,
+   0.1,
+   0.13
+  ],
+  "slots_up": [
+   4,
+   5,
+   7
+  ],
+  "slots_side": [
+   3,
+   5,
+   7
+  ],
+  "slots_down": [
+   3,
+   5,
+   7
+  ],
+  "fam_up": [
+   "rev",
+   "rev_only",
+   "dip_rsi2"
+  ],
+  "fam_side": [
+   "rev",
+   "rev_only",
+   "dip_rsi2",
+   "none"
+  ],
+  "fam_down": [
+   "rev",
+   "rev_only",
+   "dip_rsi2"
+  ],
+  "etf_up": [
+   0.5,
+   0.75,
+   1
+  ],
+  "etf_side": [
+   0,
+   0.15,
+   0.3
+  ],
+  "etf_down": [
+   0,
+   0.1
+  ],
+  "etf_cond": [
+   "none",
+   "breadth200"
+  ],
+  "rev_stop": [
+   0.25,
+   0.35,
+   0.45
+  ],
+  "hmax_rev": [
+   10,
+   15,
+   20
+  ],
+  "cash_yield": [
+   1
+  ]
+ },
+ "hyp": {
+  "A": {
+   "per_up": 0.13,
+   "per_side": 0.07,
+   "per_down": 0.07,
+   "slots_up": 5,
+   "slots_side": 5,
+   "slots_down": 5,
+   "fam_up": "rev",
+   "fam_side": "rev",
+   "fam_down": "rev",
+   "etf_up": 1,
+   "etf_side": 0,
+   "etf_down": 0,
+   "etf_cond": "breadth200",
+   "rev_stop": 0.35,
+   "hmax_rev": 15,
+   "cash_yield": 1
+  },
+  "B": {
+   "per_up": 0.07,
+   "per_side": 0.04,
+   "per_down": 0.07,
+   "slots_up": 5,
+   "slots_side": 3,
+   "slots_down": 5,
+   "fam_up": "rev",
+   "fam_side": "dip_rsi2",
+   "fam_down": "rev",
+   "etf_up": 1,
+   "etf_side": 0,
+   "etf_down": 0,
+   "etf_cond": "breadth200",
+   "rev_stop": 0.35,
+   "hmax_rev": 15,
+   "cash_yield": 1
+  },
+  "C": {
+   "per_up": 0.07,
+   "per_side": 0.07,
+   "per_down": 0.1,
+   "slots_up": 5,
+   "slots_side": 5,
+   "slots_down": 5,
+   "fam_up": "rev",
+   "fam_side": "rev",
+   "fam_down": "rev",
+   "etf_up": 1,
+   "etf_side": 0,
+   "etf_down": 0,
+   "etf_cond": "breadth200",
+   "rev_stop": 0.35,
+   "hmax_rev": 15,
+   "cash_yield": 1
+  },
+  "ABC": {
+   "per_up": 0.13,
+   "per_side": 0.04,
+   "per_down": 0.1,
+   "slots_up": 5,
+   "slots_side": 3,
+   "slots_down": 5,
+   "fam_up": "rev",
+   "fam_side": "dip_rsi2",
+   "fam_down": "rev",
+   "etf_up": 1,
+   "etf_side": 0,
+   "etf_down": 0,
+   "etf_cond": "breadth200",
+   "rev_stop": 0.35,
+   "hmax_rev": 15,
+   "cash_yield": 1
+  }
+ },
+ "base": {
+  "per_up": 0.07,
+  "per_side": 0.07,
+  "per_down": 0.07,
+  "slots_up": 5,
+  "slots_side": 5,
+  "slots_down": 5,
+  "fam_up": "rev",
+  "fam_side": "rev",
+  "fam_down": "rev",
+  "etf_up": 1,
+  "etf_side": 0,
+  "etf_down": 0,
+  "etf_cond": "breadth200",
+  "rev_stop": 0.35,
+  "hmax_rev": 15,
+  "cash_yield": 1
+ },
+ "select": "양 반기 각각 기준 대비 CAGR·샤프 이상, MDD 절댓값 이하인 후보 중 두 기간 칼마 최솟값 상위 10%에서 인접 설정 중앙값(최빈값)에 가장 가까운 안. 없으면 기준 유지"
+}
