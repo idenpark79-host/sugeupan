@@ -54,14 +54,14 @@ if kos is None or len(kos) < 1000:
         kos = None
 if kos is not None:
     kos.index = pd.to_datetime(kos.index).tz_localize(None).normalize()
-    kos = kos[~kos.index.duplicated()].reindex(idx).ffill()
+    kos = kos[~kos.index.duplicated()].reindex(idx).ffill().bfill()
 if kos is None or kos.isna().mean() > .2:
     w = np.nan_to_num(P["cap"])
     r_ = (C.pct_change().fillna(0) * w).sum(axis=1) / (C.notna() * w).sum(axis=1).replace(0, np.nan)
     kos = (1 + r_.fillna(0)).cumprod()
     log("코스피 대신 패널 지수")
 K = kos.values.astype(float)
-kret = np.r_[0, K[1:] / K[:-1] - 1]
+kret = np.nan_to_num(np.r_[0, K[1:] / K[:-1] - 1])
 r60 = kos / kos.shift(60) - 1
 phase_now = np.where(r60 > .05, "up", np.where(r60 < -.05, "down", "side"))       # 그날 종가 기준
 phase_now[r60.isna().values] = "side"
@@ -199,6 +199,8 @@ def run(cfg):
                     continue
                 fill = o_ if o_ <= b["lim"] else (b["lim"] if l_ <= b["lim"] else None)
                 if fill is None:
+                    continue
+                if not (np.isfinite(b["amt"]) and np.isfinite(fill)):
                     continue
                 qty = int(b["amt"] // fill)
                 cost = qty * fill * (1 + BUY_C)
