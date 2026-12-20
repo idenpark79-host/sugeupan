@@ -38,6 +38,7 @@ jobs:
         env:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
+          NO_FRED: "1"
         run: python ${{ inputs.script || 'tools/research_live.py' }}
       - name: 20년 시세 캐시 저장
         if: always() && hashFiles('cache20/**') != ''
