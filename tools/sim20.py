@@ -33,7 +33,8 @@ REV = {"dip", "rsi2", "rsi30"}
 MOM = {"high52", "rs", "darvas", "stage2"}
 PAT = {"gap", "flag", "tri", "saucer", "pipe"}
 FAM = {"all": lambda k: True, "rev": lambda k: k in REV or k == "pull", "trend": lambda k: k in MOM or k in PAT,
-       "no_mom": lambda k: k not in MOM, "no_pat": lambda k: k not in PAT}
+       "no_mom": lambda k: k not in MOM, "no_pat": lambda k: k not in PAT,
+       "rev_only": lambda k: k in REV, "dip_rsi2": lambda k: k in ("dip", "rsi2")}
 ERAS = [("2007-01", "2007-10", "상승", "중국 고성장·조선·철강 호황"), ("2007-11", "2009-02", "하락", "서브프라임·리먼·환율 급등"),
         ("2009-03", "2011-04", "상승", "양적완화·중국 부양·차화정"), ("2011-05", "2011-12", "하락", "유럽 재정위기·미국 신용등급 강등"),
         ("2012-01", "2014-12", "횡보", "중국 둔화·수출 정체(박스피)"), ("2015-01", "2015-07", "상승", "유동성·바이오·중소형주"),
@@ -145,6 +146,9 @@ _tax = np.select([idx < pd.Timestamp("2019-06-03"), idx < pd.Timestamp("2021-01-
                   idx < pd.Timestamp("2024-01-01"), idx < pd.Timestamp("2025-01-01"), idx < pd.Timestamp("2026-01-01")],
                  [.0030, .0025, .0023, .0020, .0018, .0015], .0020)
 SELL_T = _tax + .0005                                    # 연도별 매도 비용 (세금 + 수수료·슬리피지)
+_CD = {2004: 3.79, 2005: 3.65, 2006: 4.48, 2007: 5.16, 2008: 5.49, 2009: 2.63, 2010: 2.67, 2011: 3.44, 2012: 3.30, 2013: 2.72, 2014: 2.49,
+       2015: 1.77, 2016: 1.49, 2017: 1.44, 2018: 1.68, 2019: 1.70, 2020: .92, 2021: .85, 2022: 2.55, 2023: 3.70, 2024: 3.50, 2025: 2.75, 2026: 2.85}
+CASH_D = np.array([(max(0.0, _CD.get(y, 2.5) - .10) / 100) / 245 for y in idx.year])   # 남는 현금을 CD금리 ETF에 둘 때 하루 이자
 SHORT_BAN = np.zeros(len(idx), bool)                     # 공매도 전면 금지 기간
 for a_, b_ in (("2008-10-01", "2009-05-31"), ("2011-08-10", "2011-11-09"), ("2020-03-16", "2021-05-02"), ("2023-11-06", "2025-03-30")):
     SHORT_BAN |= (idx >= pd.Timestamp(a_)) & (idx <= pd.Timestamp(b_))
@@ -422,6 +426,8 @@ def run(cfg):
     park_on = False
     for t in range(d0 - 1, d1 + 1):
         if t >= d0:
+            if cfg.get("cash_yield") and cash > 0:
+                cash *= 1 + CASH_D[t]
             if park_on:
                 etf *= 1 + kret[t]
             keep = []
@@ -475,7 +481,7 @@ def run(cfg):
                 if cfg.get("stop_fill"):
                     stop = fill * (1 + b["stop_pct"] * k_s)
                 if cfg.get("no_stop_rev") and b["setup"] in REV:  # 반등형은 가격 손절 없이 시간·5일선으로만 (재난 대비 -25%)
-                    stop = fill * .75
+                    stop = fill * (1 - cfg.get("rev_stop", .25))
                 posl.append({**b, "qty": qty, "px": fill, "bi": t, "stop": stop, "nan": 0})
             # 장중 손절: 오늘 저가가 손절가에 닿으면 손절가(시가가 더 낮으면 시가)에 매도, 슬리피지 0.3%
             if cfg.get("intraday_stop"):
@@ -513,6 +519,8 @@ def run(cfg):
                 continue
             p["nan"] = 0
             kind, hmax = SX.RULES[p["rule"]][:2]
+            if cfg.get("hmax_rev") and p["setup"] in REV:
+                hmax = cfg["hmax_rev"]
             why = None
             held_d = t - p["bi"] + 1
             if c <= p["stop"] and not cfg.get("intraday_stop"):
