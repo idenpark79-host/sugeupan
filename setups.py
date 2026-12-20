@@ -289,11 +289,14 @@ def _stat(r, dy):
 # 두 반쪽(2007~2016, 2017~2026) 모두에서 나았던 설정만 골랐다 (tools/sim_grid.py, tools/sim_final.py)
 # · 기법: 반등형(낙폭과대·2일 RSI·RSI 30 회복·기준봉 눌림목)만. 돌파·패턴형은 20년 평균이 무작위보다 못했음
 # · 종목: 유가증권시장(코스피)만. 코스닥을 넣으면 최대 낙폭이 두 배로 커졌음
-# · 반등형은 가격 손절을 좁게 두지 않음(5일선 회복·최대 10거래일로 정리, 재난 대비 -25%만)
-# · 종목당 순자산 7% 이내, 손절 거리 기준 위험 0.6%, 최대 5종목, 매수는 전날 종가 +1% 지정가
+# · 반등형은 가격 손절을 좁게 두지 않음(5일선 회복·최대 15거래일로 정리, 재난 대비 -35%만)
+# · 종목당 순자산 7%, 최대 5종목, 매수는 전날 종가 +1% 지정가
 # · 지수 ETF: 코스피 60일 +5% 넘게 오르고, 20일선 위 종목이 절반 이상이며, 코스피가 200일선 위일 때만 남는 현금을 담음
+# · 그 밖의 남는 현금은 CD금리 ETF에 둠 (20년 낙폭 한도 -20% 안에서 수익이 가장 컸던 설정, tools/sim_grid2.py)
 POLICY = {"families": {"dip", "rsi2", "rsi30", "pull"}, "rev_keys": {"dip", "rsi2", "rsi30"}, "kospi_only": True,
-          "rev_stop": .25, "per": .07, "risk": .006, "slots": 5, "limit": .01, "etf": "069500", "etf_name": "KODEX 200"}
+          "rev_stop": .35, "hmax_rev": 15, "per": .07, "risk": None, "slots": 5, "limit": .01, "etf": "069500", "etf_name": "KODEX 200",
+          "cash_etf": "357870", "cash_etf_name": "TIGER CD금리투자KIS(합성)"}
+REV_EXIT = "종가가 5일선 위로 올라오면 다음 날 시가 매도 · 최대 15거래일"
 
 
 def etf_state(kospi, C=None):
@@ -373,6 +376,8 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
     seen = set()
     for k_, b_ in book.items():
         b_["policy"] = k_ in POLICY["families"]
+        if k_ in POLICY["rev_keys"]:
+            b_["exit"] = REV_EXIT
     order = sorted([k for k, b in book.items() if b["ok"] and b["policy"]], key=lambda k: -(book[k]["edge"] or 0))
     for key in order:
         b = book[key]
@@ -385,7 +390,7 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
             px = float(C.iloc[-1, j])
             a = float(atr.iloc[-1, j]) if np.isfinite(atr.iloc[-1, j]) else px * .03
             stop = max(px - ks * a, px * (1 - cap_s))
-            w = min(POLICY["per"], POLICY["risk"] / max(.02, 1 - stop / px))      # 순자산 대비 비중(손절 거리 기준 위험 0.6%)
+            w = min(POLICY["per"], POLICY["risk"] / max(.02, 1 - stop / px)) if POLICY.get("risk") else POLICY["per"]   # 순자산 대비 비중
             if key in POLICY["rev_keys"]:
                 stop = px * (1 - POLICY["rev_stop"])                             # 반등형: 재난 대비 손절만
             m5, m20 = float(ma[5].iloc[-1, j]), float(ma[20].iloc[-1, j])

@@ -11,6 +11,7 @@
 //   TRADE_MAX_DAY   (기본 3,000,000원)     : 하루 매수 주문 합계 최대 금액
 //   TRADE_MAX_POS   (기본 5)               : 동시에 들고 있을 최대 종목 수
 //   TRADE_MAX_ETF   (기본 3,000,000원)     : 하루 지수 ETF(KODEX 200) 매수 최대 금액
+//   TRADE_MAX_CASH  (기본 20,000,000원)    : 하루 CD금리 ETF(남는 현금 보관) 매수 최대 금액
 const VTS = "https://openapivts.koreainvestment.com:29443";
 const SITE = process.env.SITE_URL || "https://idenpark79-host.github.io/sugeupan";
 const KEY = () => process.env.KIS_MOCK_APP_KEY, SECRET = () => process.env.KIS_MOCK_APP_SECRET;
@@ -19,6 +20,7 @@ const LIM = () => ({
   day: Number(process.env.TRADE_MAX_DAY || 3000000),
   pos: Number(process.env.TRADE_MAX_POS || 5),
   etf: Number(process.env.TRADE_MAX_ETF || 3000000),
+  cash: Number(process.env.TRADE_MAX_CASH || 20000000),
 });
 let TOKEN = null, EXP = 0, PENDING = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -101,6 +103,7 @@ async function siteJSON(name) {
 // ① 보유 종목 중 매도 규칙이 발동한 것 → 전량 시장가 매도
 // ② 오늘 추천 중 안 가진 종목 → 종목마다 정한 비중(순자산 7% 이내, 손절 거리 기준 위험 0.6%)으로 전날 종가 +1% 지정가 매수
 // ③ 지수 ETF: 사이트가 '담을 때'로 표시하면 남는 현금으로 KODEX 200 매수, 아니면 보유분 전량 매도
+// ④ 그래도 남는 현금은 CD금리 ETF에 보관, 매수 대금이 모자라면 CD금리 ETF를 먼저 팔아 마련
 async function plan() {
   const [bal, rec, ex] = await Promise.all([balance(), siteJSON("rec.json"), siteJSON("exits.json").catch(() => ({ by: {} }))]);
   const L = LIM(), held = new Map(bal.hold.map(h => [h.code, h]));
@@ -108,9 +111,11 @@ async function plan() {
     side: "sell", code: h.code, name: h.name, qty: h.sellable, type: "market", price: 0,
     reason: `${ex.by[h.code].reason} (${ex.by[h.code].since})`, amount: h.qty * h.price }));
   const picks = (rec.sx?.picks || []).filter(p => !held.has(p.code));
-  const etfCode = rec.sx?.etf?.code || "069500";
-  const stockHold = bal.hold.filter(h => h.code !== etfCode).length;
-  const slots = Math.max(0, L.pos - (stockHold - sells.filter(x => x.code !== etfCode).length));
+  const etfCode = rec.sx?.etf?.code || "069500", cashCode = rec.sx?.cash_etf?.code || "357870";
+  const notStock = c => c === etfCode || c === cashCode;
+  for (let i = sells.length - 1; i >= 0; i--) if (notStock(sells[i].code)) sells.splice(i, 1);   // ETF는 아래에서 따로
+  const stockHold = bal.hold.filter(h => !notStock(h.code)).length;
+  const slots = Math.max(0, L.pos - (stockHold - sells.length));
   const net = bal.net || bal.total || bal.cash;
   const per = Math.min(L.order, Math.floor(net * 0.07));
   const buys = [];
@@ -121,18 +126,30 @@ async function plan() {
     buys.push({ side: "buy", code: p.code, name: p.name, qty, type: "limit", price: px, amount: qty * px,
       reason: `${(rec.sx.book?.[p.setup]?.name) || p.setup} · 손절 ${p.stop?.toLocaleString?.() ?? p.stop}원`, stop: p.stop, setup: p.setup });
   }
-  const E = rec.sx?.etf, eh = held.get(E?.code || "069500");
+  const E = rec.sx?.etf, eh = held.get(etfCode), Cd = rec.sx?.cash_etf, ch = held.get(cashCode);
+  const cdVal = ch ? ch.qty * ch.price : 0;
+  let free = (bal.cash || 0) + sells.reduce((s, x) => s + (x.amount || 0), 0) * 0.99 - buys.reduce((s, b) => s + b.amount, 0) * 1.01;
   if (E?.on && E.close > 0) {
-    const reserve = buys.reduce((s, b) => s + b.amount, 0) * 1.01;
-    const room = Math.min(L.etf, Math.max(0, (bal.cash || 0) - reserve));
+    const room = Math.min(L.etf, Math.max(0, free + cdVal));
     const px = tickDown(E.close * 1.01), qty = Math.floor(room / px);
-    if (qty > 0) buys.push({ side: "buy", code: E.code, name: E.name, qty, type: "limit", price: px, amount: qty * px, etf: true,
-      reason: `상승장 확인 (코스피 60일 ${E.r60 > 0 ? "+" : ""}${E.r60}%, 20일선 위 종목 ${E.breadth}%)` });
+    if (qty > 0) { buys.push({ side: "buy", code: E.code, name: E.name, qty, type: "limit", price: px, amount: qty * px, etf: true,
+      reason: `상승장 확인 (코스피 60일 ${E.r60 > 0 ? "+" : ""}${E.r60}%, 20일선 위 종목 ${E.breadth}%)` }); free -= qty * px; }
   } else if (eh && eh.sellable > 0) {
     sells.push({ side: "sell", code: eh.code, name: eh.name, qty: eh.sellable, type: "market", price: 0, etf: true,
       reason: "상승장 조건이 풀려 지수 ETF 정리", amount: eh.qty * eh.price });
+    free += eh.qty * eh.price * 0.99;
   }
-  return { asof: rec.asof, exitsAsof: ex.asof, sells, buys, balance: bal, limits: L, open: marketOpen(), per, etf: E || null };
+  if (Cd?.close > 0) {
+    const buffer = net * 0.01, cpx = tickDown(Cd.close * 1.002);
+    if (free < 0 && ch && ch.sellable > 0) {                         // 매수 대금 마련: CD금리 ETF를 먼저 판다
+      const q = Math.min(ch.sellable, Math.ceil(-free / Math.max(1, ch.price)));
+      sells.unshift({ side: "sell", code: ch.code, name: ch.name, qty: q, type: "market", price: 0, etf: true, reason: "매수 대금 마련", amount: q * ch.price });
+    } else if (free - buffer > cpx) {
+      const q = Math.floor(Math.min(L.cash, free - buffer) / cpx);
+      if (q > 0) buys.push({ side: "buy", code: Cd.code, name: Cd.name, qty: q, type: "limit", price: cpx, amount: q * cpx, etf: true, reason: "남는 현금 보관 (CD 금리)" });
+    }
+  }
+  return { asof: rec.asof, exitsAsof: ex.asof, sells, buys, balance: bal, limits: L, open: marketOpen(), per, etf: E || null, cash_etf: Cd || null };
 }
 
 async function place(list, confirm) {
@@ -142,8 +159,8 @@ async function place(list, confirm) {
   const [bal, rec, done] = await Promise.all([balance(), siteJSON("rec.json"), todayOrders()]);
   const held = new Map(bal.hold.map(h => [h.code, h]));
   const pickSet = new Set((rec.sx?.picks || []).map(p => p.code));
-  const E = rec.sx?.etf;
-  let dayEtf = 0;
+  const E = rec.sx?.etf, Cd = rec.sx?.cash_etf;
+  let dayEtf = 0, dayCash = 0;
   let dayBuy = done.filter(o => o.side === "buy").reduce((s, o) => s + o.qty * o.price, 0);
   const out = [];
   for (const o of (list || []).slice(0, 12)) {
@@ -153,6 +170,10 @@ async function place(list, confirm) {
       if (o.side === "sell") {
         const h = held.get(code);
         if (!h || qty > h.sellable) throw new Error("보유 수량보다 많이 팔 수 없습니다");
+      } else if (o.side === "buy" && Cd && code === Cd.code) {
+        if (!(price > 0)) throw new Error("매수는 지정가만 가능합니다");
+        if (dayCash + qty * price > L.cash) throw new Error(`CD금리 ETF 하루 한도 ${L.cash.toLocaleString()}원 초과`);
+        dayCash += qty * price;
       } else if (o.side === "buy" && E?.on && code === E.code) {
         if (!(price > 0)) throw new Error("매수는 지정가만 가능합니다");
         if (dayEtf + qty * price > L.etf) throw new Error(`지수 ETF 하루 한도 ${L.etf.toLocaleString()}원 초과`);
@@ -163,13 +184,13 @@ async function place(list, confirm) {
         const amt = qty * price;
         if (amt > L.order) throw new Error(`한 번 주문 한도 ${L.order.toLocaleString()}원 초과`);
         if (dayBuy + amt > L.day) throw new Error(`하루 매수 한도 ${L.day.toLocaleString()}원 초과`);
-        if (!held.has(code) && [...held.keys()].filter(c => c !== (E?.code || "069500")).length >= L.pos) throw new Error(`최대 보유 종목 수 ${L.pos}개 초과`);
+        if (!held.has(code) && [...held.keys()].filter(c => c !== (E?.code || "069500") && c !== (Cd?.code || "357870")).length >= L.pos) throw new Error(`최대 보유 종목 수 ${L.pos}개 초과`);
       } else throw new Error("매수·매도 구분이 없습니다");
       const sell = o.side === "sell";
       const body = { ...a, PDNO: code, ORD_DVSN: sell ? "01" : "00", ORD_QTY: String(qty), ORD_UNPR: sell ? "0" : String(price),
         EXCG_ID_DVSN_CD: "KRX", SLL_TYPE: sell ? "01" : "", CNDT_PRIC: "" };
       const j = await kis("/uapi/domestic-stock/v1/trading/order-cash", sell ? "VTTC0011U" : "VTTC0012U", { body });
-      if (!sell && !(E?.on && code === E.code)) { dayBuy += qty * price; held.set(code, { code, sellable: 0 }); }
+      if (!sell && !(E?.on && code === E.code) && !(Cd && code === Cd.code)) { dayBuy += qty * price; held.set(code, { code, sellable: 0 }); }
       out.push({ code, side: o.side, qty, price, ok: true, no: j.output?.ODNO, time: j.output?.ORD_TMD, msg: j.msg1 });
     } catch (e) {
       out.push({ code, side: o.side, qty, price, ok: false, msg: String(e.message || e) });

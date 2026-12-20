@@ -46,7 +46,12 @@ def _rule_of(src):
     try:
         import setups
         sx = setups.SETUPS.get(str(src))
-        return setups.RULES[sx["rule"]] if sx else None
+        if not sx:
+            return None
+        r = setups.RULES[sx["rule"]]
+        if str(src) in setups.POLICY.get("rev_keys", ()):                # 운용 정책: 반등형 최대 보유일
+            r = (r[0], setups.POLICY.get("hmax_rev", r[1])) + tuple(r[2:])
+        return r
     except Exception:
         return None
 

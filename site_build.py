@@ -839,15 +839,20 @@ def main():
             sx = setups.build(ext_prices, dict(zip(lst.Code, lst.Marcap)), dict(zip(lst.Code, lst.Name)),
                               flows=None if (src.demo or src.sample_flow) else scan_flows, ops=(rt or {}).get("ops"), log=log,
                               markets=dict(zip(lst.Code, lst.Market)) if "Market" in lst.columns else None, kospi=kos_)
+            def _etf_close(code, demo_px):
+                if src.demo:
+                    return demo_px
+                import FinanceDataReader as fdr
+                return float(fdr.DataReader(code, (pd.Timestamp.today() - pd.Timedelta(days=14)).strftime("%Y-%m-%d"))["Close"].iloc[-1])
             if sx.get("etf"):
                 try:
-                    if src.demo:
-                        sx["etf"]["close"] = 35000
-                    else:
-                        import FinanceDataReader as fdr
-                        sx["etf"]["close"] = float(fdr.DataReader(setups.POLICY["etf"], (pd.Timestamp.today() - pd.Timedelta(days=14)).strftime("%Y-%m-%d"))["Close"].iloc[-1])
+                    sx["etf"]["close"] = _etf_close(setups.POLICY["etf"], 35000)
                 except Exception as e:
                     log("ETF 가격 실패", e)
+            try:
+                sx["cash_etf"] = {"code": setups.POLICY["cash_etf"], "name": setups.POLICY["cash_etf_name"], "close": _etf_close(setups.POLICY["cash_etf"], 58000)}
+            except Exception as e:
+                log("CD금리 ETF 가격 실패", e)
             diag = {"ok": True, "asof": sx["asof"], "regime": sx["regime"], "picks": [[p["code"], p["name"], p["setup"]] for p in sx["picks"]],
                     "book": {k: [b["ok"], b["edge"], b["count"]] for k, b in sx["book"].items()}}
         except Exception as e:
