@@ -28,11 +28,23 @@ jobs:
           path: cache
           key: wake-cache-none
           restore-keys: wake-cache-
+      - name: 20년 시세 캐시 가져오기
+        uses: actions/cache/restore@v4
+        with:
+          path: cache20
+          key: wake-cache20-none
+          restore-keys: wake-cache20-
       - name: 실데이터 검증
         env:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
         run: python ${{ inputs.script || 'tools/research_live.py' }}
+      - name: 20년 시세 캐시 저장
+        if: always() && hashFiles('cache20/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: cache20
+          key: wake-cache20-${{ github.run_id }}
       - name: 결과 저장 (research-results 브랜치)
         if: always()
         run: |

@@ -66,17 +66,29 @@ if not DEMO:
         start = (pd.Timestamp.today() - pd.DateOffset(years=YEARS)).strftime("%Y%m%d")
         end = pd.Timestamp.today().strftime("%Y%m%d")
 
+        DLC = universe.CACHE / "delisted"
+        DLC.mkdir(parents=True, exist_ok=True)
+        nmf = DLC / "_names.json"
+        dl_names = json.load(open(nmf)) if nmf.exists() else {}
+
         def one(c):
+            f = DLC / f"{c}.csv"
+            if f.exists():
+                df = pd.read_csv(f, index_col=0, parse_dates=True)
+                return c, (df if len(df) >= 260 else None), dl_names.get(c)
             df = k.get_market_ohlcv(start, end, c, adjusted=True)
-            if df is None or len(df) < 260:
+            if df is None or len(df) == 0:
+                pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"]).to_csv(f)
                 return c, None, None
             df = df.rename(columns={"시가": "Open", "고가": "High", "저가": "Low", "종가": "Close", "거래량": "Volume"})
             df.index = pd.to_datetime(df.index)
+            df = df[["Open", "High", "Low", "Close", "Volume"]].astype(float)
+            df.to_csv(f)
             try:
                 nm = k.get_market_ticker_name(c)
             except Exception:
                 nm = None
-            return c, df[["Open", "High", "Low", "Close", "Volume"]].astype(float), nm
+            return c, (df if len(df) >= 260 else None), nm
 
         t1 = time.time()
         with ThreadPoolExecutor(max_workers=4) as ex:
@@ -86,6 +98,8 @@ if not DEMO:
                     c, df, nm = fu.result()
                 except Exception:
                     continue
+                if isinstance(nm, str) and nm:
+                    dl_names[c] = nm
                 if df is not None:
                     nm = nm if isinstance(nm, str) and nm else f"폐지{c}"
                     if any(w in nm for w in ("스팩", "리츠", "ETN", "인프라")):
@@ -98,6 +112,7 @@ if not DEMO:
                 if time.time() - t1 > 3600:
                     log("  상장폐지 시세 시간 초과로 중단")
                     break
+        json.dump(dl_names, open(nmf, "w"), ensure_ascii=False)
     except Exception as e:
         log("상장폐지 종목 복원 실패", str(e)[:200])
 log("상장폐지 종목 포함", delisted_n)
@@ -172,6 +187,10 @@ k200 = kos.rolling(200, min_periods=150).mean()
 below200 = (kos < k200).values
 k200_up = (k200 > k200.shift(20)).values
 breadth = ((C > ma[20]).sum(axis=1) / C.notna().sum(axis=1)).values
+kvol = np.nan_to_num(pd.Series(kret).rolling(20).std().values * np.sqrt(245), nan=0)
+_liq = (pd.DataFrame(amt20).shift(1) >= 3e9).values
+_r1 = np.vstack([np.full(len(cols), np.nan), Cv[1:] / Cv[:-1] - 1])
+ew_ret = np.nan_to_num(np.nanmean(np.where(_liq & np.isfinite(_r1) & (np.abs(_r1) < .35), _r1, np.nan), axis=1))   # 거래 가능한 종목 동일가중
 
 MAC = {}
 for sid in ("VIXCLS", "NASDAQCOM", "DEXKOUS", "DGS10", "BAA10Y", "DCOILWTICO"):
@@ -364,10 +383,18 @@ def run(cfg):
                     px = last_valid[t, j]
                 else:
                     px = Ov[t, j] if np.isfinite(Ov[t, j]) else last_valid[t, j]
-                cash += p["qty"] * px * (1 - SELL_C)
+                q = p["qty"] // 2 if p["why"] == "단계 축소" else p["qty"]
+                if q < 1:
+                    continue
+                cash += q * px * (1 - SELL_C)
                 trades.append({"setup": p["setup"], "bi": p["bi"], "si": t, "ph": p["ph"], "flags": p["flags"],
                                "ret": px * (1 - SELL_C) / (p["px"] * (1 + BUY_C)) - 1, "dl": bool(dl_cols[j]),
-                               "pl": p["qty"] * (px * (1 - SELL_C) - p["px"] * (1 + BUY_C)), "why": p["why"]})
+                               "pl": q * (px * (1 - SELL_C) - p["px"] * (1 + BUY_C)), "why": p["why"],
+                               "entry": p["px"], "stop": p["stop"], "trig": p.get("trig"), "exit": px})
+                if p["why"] == "단계 축소":
+                    p["qty"] -= q
+                    p["halved"] = True
+                    continue
                 posl.remove(p)
             day_buy = 0.0
             eq_prev = eqs[t - 1] if np.isfinite(eqs[t - 1]) else CAP
@@ -429,8 +456,13 @@ def run(cfg):
             p["nan"] = 0
             kind, hmax = SX.RULES[p["rule"]][:2]
             why = None
+            held_d = t - p["bi"] + 1
             if c <= p["stop"] and not cfg.get("intraday_stop"):
                 why = "손절"
+            elif cfg.get("timestop") and held_d == 5 and np.nanmax(Cv[p["bi"]:t + 1, j]) < p["px"] * 1.02 and c <= p["px"] * .95:
+                why = "시간 손절"
+            elif cfg.get("stage") and not p.get("halved") and c <= p["px"] - .6 * (p["px"] - p["stop"]):
+                why = "단계 축소"
             elif kind == "ma5" and c > MA[5][t, j]:
                 why = "5일선 회복"
             elif kind == "ma10" and c < MA[10][t, j]:
@@ -440,7 +472,7 @@ def run(cfg):
             elif t - p["bi"] + 1 >= hmax:
                 why = "최대 보유일"
             if why:
-                p["why"] = why
+                p["why"], p["trig"] = why, c
                 p_sells.append(p)
         p_buys = []
         if t < d1:
@@ -488,12 +520,23 @@ def run(cfg):
                 room -= amt
                 slots -= 1
             want = bool(cfg.get("park")) and ph == "up" and not (cfg.get("macro") and flags) and not (cfg.get("cap200") and below200[t])
+            if cfg.get("park_breadth"):
+                want = want and breadth[t] >= .5 and not below200[t]
             reserve = sum(b["amt"] for b in p_buys) * 1.01
-            if want and cash > reserve + .02 * eq:
-                mv = cash - reserve
-                etf += mv * (1 - ETF_C)
-                cash -= mv
-            elif not want and etf > 0:
+            if want:
+                tgt = max(0.0, cash + etf - reserve)              # 기본: 남는 현금 전부
+                if cfg.get("etf_cap"):                            # ChatGPT: min(남는 현금의 50%, 순자산 30%), 주식+ETF 80% 이하
+                    tgt = min(tgt * .5, .30 * eq, max(0.0, .8 * eq - val))
+                if cfg.get("etf_vol") and kvol[t] > 0:            # ChatGPT: 코스피 20일 변동성 15% 목표
+                    tgt *= min(1.0, .15 / kvol[t])
+                diff = tgt - etf
+                if diff > .02 * eq:
+                    etf += diff * (1 - ETF_C)
+                    cash -= diff
+                elif diff < -.02 * eq:
+                    cash += -diff * (1 - ETF_C)
+                    etf -= -diff
+            elif etf > 0:
                 cash += etf * (1 - ETF_C)
                 etf = 0.0
             park_on = etf > 0
@@ -608,7 +651,15 @@ SINGLE = [
     {"key": "intraday_stop", "name": "⑥ 장중 손절(손절가 닿으면 바로, 갭 하락은 시가) (ChatGPT)", "intraday_stop": True},
     {"key": "macro", "name": "대외 변수 묶음(원/달러·유가·금리·신용·VIX·나스닥) (ChatGPT B표)", "macro": True, "shock": True},
     {"key": "sector", "name": "업종 추세: 추세형은 업종 60일 수익률 상위 절반만 (트렌드)", "sector": True},
+    # ChatGPT 2차 제안 (10년 결과를 보고 만든 규칙, 20년 결과를 보기 전에 고정)
+    {"key": "stage", "name": "단계적 축소: 손절 거리 60% 하락 시 절반 매도 (ChatGPT 2차)", "stage": True},
+    {"key": "timestop", "name": "시간 손절: 5일간 +2% 못 가고 5일째 -5% 이하면 정리 (ChatGPT 2차)", "timestop": True},
+    {"key": "park_cap", "name": "상승장 ETF + 노출 상한(남는 현금 50%·순자산 30%·총 80%) (ChatGPT 2차)", "park": True, "etf_cap": True},
+    {"key": "park_vol", "name": "상승장 ETF + 변동성 목표 15% (ChatGPT 2차)", "park": True, "etf_vol": True},
+    {"key": "park_breadth", "name": "상승장 ETF, 20일선 위 종목 50%↑·200일선 위일 때만 (ChatGPT 2차 확산도)", "park": True, "park_breadth": True},
 ]
+GPT_COMBO = {"name": "ChatGPT 추천 묶음: 변동성 역비중 + 노출 제한 ETF(상한·변동성) + 확산도", "volsize": .008, "park": True,
+             "etf_cap": True, "etf_vol": True, "park_breadth": True}
 res = {}
 a_h, b_h = seg(*HOLD)
 a_d, b_d = seg(*DESIGN)
@@ -623,8 +674,34 @@ def evaluate(key, cfg):
          "phase_hold": by_phase(eqs, invs, tr, a_h, b_h), "phase_design": by_phase(eqs, invs, tr, a_d, b_d),
          "yearly": {str(y): metrics(eqs, invs, etfs, tr, *seg(f"{y}-01-01", f"{y}-12-31")) for y in range(idx[d0].year, idx[d1].year + 1)}}
     CURVES[key] = eqs
-    if key in ("base", "combo"):
+    if key in ("base", "combo", "gpt_combo"):
         r["era"] = by_era(eqs, d0, d1)
+        # 2024년을 뺀 누적 (특정 연도 의존도)
+        yr_r = {y: m["ret"] for y, m in r["yearly"].items() if m}
+        r["ex_best_year"] = {"best": max(yr_r, key=yr_r.get), "total_without": round((np.prod([1 + v / 100 for y, v in yr_r.items() if y != max(yr_r, key=yr_r.get)]) - 1) * 100, 1)}
+        # 국면 상승→하락 전환 뒤 20·40거래일 성적
+        tv = [t for t in range(d0 + 20, d1 - 40) if phase_now[t] == "down" and phase_now[t - 1] != "down" and (phase_now[t - 20:t] == "up").any()]
+        r["transition"] = {"n": len(tv), "s20": round(float(np.mean([eqs[t + 20] / eqs[t] - 1 for t in tv])) * 100, 2) if tv else None,
+                           "s40": round(float(np.mean([eqs[t + 40] / eqs[t] - 1 for t in tv])) * 100, 2) if tv else None,
+                           "k20": round(float(np.mean([K[t + 20] / K[t] - 1 for t in tv])) * 100, 2) if tv else None,
+                           "k40": round(float(np.mean([K[t + 40] / K[t] - 1 for t in tv])) * 100, 2) if tv else None}
+        if len(tr):
+            s3 = tr[tr.why == "손절"].dropna(subset=["trig"])
+            if len(s3):
+                r["stop_parts"] = {"n": int(len(s3)), "init": round(float((s3.stop / s3.entry - 1).mean()) * 100, 2),
+                                   "overshoot": round(float((s3.trig / s3.stop - 1).mean()) * 100, 2),
+                                   "gap": round(float((s3.exit / s3.trig - 1).mean()) * 100, 2), "total": round(float(s3.ret.mean()) * 100, 2)}
+            per3 = {"07~13": (2007, 2013), "14~19": (2014, 2019), "20~26": (2020, 2026)}
+            sy = idx.year.values[tr.bi.values.astype(int)]
+            r["setup_periods"] = {}
+            for k_ in sorted(tr.setup.unique()):
+                row = {}
+                for nm_, (y1, y2) in per3.items():
+                    g = tr[(tr.setup == k_) & (sy >= y1) & (sy <= y2)]
+                    if len(g):
+                        top5 = g.ret.sort_values().iloc[:-5] if len(g) > 10 else g.ret
+                        row[nm_] = {"n": int(len(g)), "avg": round(float(g.ret.mean()) * 100, 2), "avg_wo_top5": round(float(top5.mean()) * 100, 2)}
+                r["setup_periods"][k_] = row
         r["flags_hold"] = by_flag(eqs, tr, a_h, b_h)
         r["flags_design"] = by_flag(eqs, tr, a_d, b_d)
         r["curve"] = [[str(idx[t].date()), round(float(eqs[t])), round(float(K[t] / K[d0 - 1] * CAP))] for t in range(d0, d1 + 1, 5)]
@@ -639,6 +716,12 @@ def evaluate(key, cfg):
 
 
 base = evaluate("base", {})
+_ry = {}
+for y in range(idx[d0].year, idx[d1].year + 1):
+    a, b = seg(f"{y}-01-01", f"{y}-12-31")
+    _ry[str(y)] = {"kospi": round((K[b] / K[a - 1] - 1) * 100, 1), "equal_weight": round((np.prod(1 + ew_ret[a:b + 1]) - 1) * 100, 1)}
+res["base"]["market_by_year"] = _ry
+res["base"]["regime_x_phase"] = pd.crosstab(pd.Series(reg[d0:d1 + 1], name="regime"), pd.Series(phase_now[d0 - 1:d1], name="phase")).to_dict()
 for v in SINGLE:
     v = dict(v)
     evaluate(v.pop("key"), v)
@@ -655,6 +738,9 @@ if chosen:
     for nm_, (a, b) in (("hold", (a_h, b_h)), ("design", (a_d, b_d))):
         res["combo"]["boot_" + nm_] = boot_sharpe(CURVES["base"][a - 1:b + 1], CURVES["combo"][a - 1:b + 1])
     log("부트스트랩: 묶음이 기준보다 샤프가 높을 확률 (봉인/설계)", res["combo"]["boot_hold"], res["combo"]["boot_design"])
+evaluate("gpt_combo", GPT_COMBO)
+for nm_, (a, b) in (("hold", (a_h, b_h)), ("design", (a_d, b_d))):
+    res["gpt_combo"]["boot_" + nm_] = boot_sharpe(CURVES["base"][a - 1:b + 1], CURVES["gpt_combo"][a - 1:b + 1])
 out = {"period": [str(idx[d0].date()), str(idx[d1].date())], "hold": HOLD, "design": DESIGN, "stocks": len(cols), "delisted": int(dl_cols.sum()),
        "macro": {k_: [str(v.index[0].date()), str(v.index[-1].date())] for k_, v in MAC.items()}, "sector": SECT is not None,
        "phase_days_hold": pd.Series(phase_now[a_h - 1:b_h]).value_counts().to_dict(), "phase_days_design": pd.Series(phase_now[a_d - 1:b_d]).value_counts().to_dict(),
