@@ -34,7 +34,7 @@ MOM = {"high52", "rs", "darvas", "stage2"}
 PAT = {"gap", "flag", "tri", "saucer", "pipe"}
 FAM = {"all": lambda k: True, "rev": lambda k: k in REV or k == "pull", "trend": lambda k: k in MOM or k in PAT,
        "no_mom": lambda k: k not in MOM, "no_pat": lambda k: k not in PAT,
-       "rev_only": lambda k: k in REV, "dip_rsi2": lambda k: k in ("dip", "rsi2")}
+       "rev_only": lambda k: k in REV, "dip_rsi2": lambda k: k in ("dip", "rsi2"), "rev_mom": lambda k: k in REV or k == "pull" or k in MOM}
 ERAS = [("2007-01", "2007-10", "상승", "중국 고성장·조선·철강 호황"), ("2007-11", "2009-02", "하락", "서브프라임·리먼·환율 급등"),
         ("2009-03", "2011-04", "상승", "양적완화·중국 부양·차화정"), ("2011-05", "2011-12", "하락", "유럽 재정위기·미국 신용등급 강등"),
         ("2012-01", "2014-12", "횡보", "중국 둔화·수출 정체(박스피)"), ("2015-01", "2015-07", "상승", "유동성·바이오·중소형주"),
@@ -228,6 +228,13 @@ k200 = kos.rolling(200, min_periods=150).mean()
 below200 = (kos < k200).values
 k200_up = (k200 > k200.shift(20)).values
 breadth = ((C > ma[20]).sum(axis=1) / C.notna().sum(axis=1)).values
+_k50, _k120 = kos.rolling(50, min_periods=40).mean(), kos.rolling(120, min_periods=100).mean()
+_r120 = kos / kos.shift(120) - 1
+_b = lambda x: np.nan_to_num(np.asarray(x, dtype=float), nan=0).astype(bool)
+IDX_COND = {"phase_up": _b(r60 > .05), "ma200": _b(kos > k200), "ma200_b": _b((kos > k200) & (breadth >= .5)),
+            "ma120_m": _b((kos > _k120) & (r60 > 0)), "ma50_200": _b(_k50 > k200), "dual": _b((kos > k200) & (_r120 > 0)),
+            "always": np.ones(len(idx), bool)}
+ETF_FEE = .0015 / 245                                     # KODEX 200 보수 (배당은 빼고 계산: 코스피 가격지수와 같은 기준)
 kvol = np.nan_to_num(pd.Series(kret).rolling(20).std().values * np.sqrt(245), nan=0)
 _liq = (pd.DataFrame(amt20).shift(1) >= 3e9).values
 _r1 = np.vstack([np.full(len(cols), np.nan), Cv[1:] / Cv[:-1] - 1])
@@ -429,7 +436,7 @@ def run(cfg):
             if cfg.get("cash_yield") and cash > 0:
                 cash *= 1 + CASH_D[t]
             if park_on:
-                etf *= 1 + kret[t]
+                etf *= 1 + kret[t] - ETF_FEE
             keep = []
             for p in p_sells:
                 j = p["j"]
@@ -545,6 +552,10 @@ def run(cfg):
             held = {p["code"] for p in posl}
             slots_max, per_f, cap_f = cfg.get(f"slots_{ph}", cfg["slots"]), cfg.get(f"per_{ph}", cfg["per"]), 1.0   # 국면별 손잡이
             fam_now = cfg.get(f"fam_{ph}", cfg.get("fam"))
+            if "idx_on" in cfg:                                   # 지수 ETF 보유 조건 켜짐/꺼짐에 따라 종목 손잡이
+                on_ = "on" if IDX_COND[cfg["idx_on"]][t] else "off"
+                slots_max, per_f = cfg.get(f"slots_{on_}", cfg["slots"]), cfg.get(f"per_{on_}", cfg["per"])
+                fam_now = cfg.get(f"fam_{on_}", cfg.get("fam"))
             if cfg.get("bull") and str(reg[t]) == "on" and k200_up[t] and breadth[t] >= .6:
                 slots_max = cfg["bull"]
             if cfg.get("size_phase"):
@@ -598,6 +609,11 @@ def run(cfg):
                 slots -= 1
             want = bool(cfg.get("park")) and ph == "up" and not (cfg.get("macro") and flags) and not (cfg.get("cap200") and below200[t])
             etf_frac = None
+            if "idx_on" in cfg:                                   # 지수 ETF 목표 비중 (조건·변동성 목표)
+                etf_frac = cfg["idx_w"] if IDX_COND[cfg["idx_on"]][t] else cfg.get("idx_off_w", 0)
+                if cfg.get("idx_vt") and kvol[t] > 0:
+                    etf_frac *= min(1.0, cfg["idx_vt"] / kvol[t])
+                want = etf_frac > 0
             if "etf_up" in cfg:                                   # 국면별 지수 ETF 목표 비중
                 etf_frac = float(cfg.get(f"etf_{ph}", 0) or 0)
                 okc = cfg.get("etf_cond", "none") != "breadth200" or (breadth[t] >= .5 and not below200[t])
@@ -618,10 +634,11 @@ def run(cfg):
                 if cfg.get("etf_vol") and kvol[t] > 0:            # ChatGPT: 코스피 20일 변동성 15% 목표
                     tgt *= min(1.0, .15 / kvol[t])
                 diff = tgt - etf
-                if diff > .02 * eq:
+                bd_ = cfg.get("band", .02)
+                if diff > bd_ * eq:
                     etf += diff * (1 - ETF_C)
                     cash -= diff
-                elif diff < -.02 * eq:
+                elif diff < -bd_ * eq:
                     cash += -diff * (1 - ETF_C)
                     etf -= -diff
             elif etf > 0:
