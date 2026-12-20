@@ -1,6 +1,7 @@
 """분봉 단타 8개 전략 검증 — 설계 ChatGPT(2026-12-20), 실행 Claude.
 공통: 신호는 봉 마감 기준, 체결은 다음 봉 시가. 손절은 봉 종가로 확인 후 다음 봉 시가. 지정 시각 청산은 그 시각 봉의 시가.
 종목당 하루 첫 신호 하나만. 비용: 주식 수수료 0.015%×2 + 거래세 0.20% + 호가 절반×2 + 슬리피지 0.02%, ETF는 세금 없음.
+야후 분봉은 15:00(5분봉 마지막 14:55봉, 60분봉 마지막 14:00봉)까지만 있어, 15:10·15:15 청산은 '15:00 종가'로, S1의 14:50 진입은 '14:30 진입'(마지막 30분)으로 옮겨 시험.
 결과: research/intraday.json"""
 from __future__ import annotations
 import json, sys
@@ -34,7 +35,7 @@ def at(t, hhmm):
 
 def run_trade(o, c, i_e, i_x, stop_px=None, target_px=None, last=None):
     """i_e 봉 시가 매수 → (손절: 종가 ≤ stop이면 다음 봉 시가 / 목표: 종가 ≥ target이면 다음 봉 시가) / i_x 봉 시가 청산."""
-    if i_e is None or i_x is None or i_e >= len(o) or i_x <= i_e or i_x >= len(o):
+    if i_e is None or i_x is None or i_e >= len(o) or i_x <= i_e or i_x > len(o):
         return None
     ep = o[i_e]
     for k in range(i_e, i_x):
@@ -42,7 +43,7 @@ def run_trade(o, c, i_e, i_x, stop_px=None, target_px=None, last=None):
             return ep, o[k + 1] if k + 1 < len(o) else c[k]
         if target_px is not None and c[k] >= target_px:
             return ep, o[k + 1] if k + 1 < len(o) else c[k]
-    return ep, o[i_x]
+    return ep, (o[i_x] if i_x < len(o) else c[-1])           # i_x == 봉 개수면 마지막 봉 종가(15:00)
 
 
 R = {}
@@ -59,13 +60,13 @@ L5 = D.load("5m")
 etf5 = days(L5.pop(D.ETF)) if D.ETF in L5 else {}
 # ── ETF 전략 ──
 for d, (t, o, h, l, c, v, vw) in etf5.items():
-    i0, i925, i950, i1015, i955, i1000, i1325, i1330, i1450, i1515 = (at(t, x) for x in ("09:00", "09:25", "09:50", "10:15", "09:55", "10:00", "13:25", "13:30", "14:50", "15:15"))
+    i0, i925, i950, i1015, i955, i1000, i1325, i1330, i1450, i1515 = (at(t, x) for x in ("09:00", "09:25", "09:50", "10:15", "09:55", "10:00", "13:25", "13:30", "14:30", "15:15"))
     if i0 is None:
         continue
     op = o[i0]
     for p in (.003, .006):                     # S1 장초반 모멘텀 → 장후반
         if i925 is not None and c[i925] / op - 1 >= p and i1450 is not None:
-            r = run_trade(o, c, i1450, i1515, stop_px=o[i1450] * (1 - .004))
+            r = run_trade(o, c, i1450, len(o), stop_px=o[i1450] * (1 - .004))
             r and rec("S1 ETF 장초반 모멘텀→장후반", p, d, *r, True)
     for p in (.008, .012):                     # S2 오전 급락 반등
         if i955 is not None and c[i955] / op - 1 <= -p and c[i955] > o[i955] and i1000 is not None and i1450 is not None:
@@ -73,14 +74,14 @@ for d, (t, o, h, l, c, v, vw) in etf5.items():
             r and rec("S2 ETF 오전 급락 반등", p, d, *r, True)
     for p in (.005, .01):                      # S3 오후 추세 지속
         if i1325 is not None and c[i1325] / op - 1 >= p and c[i1325] > vw[i1325] and i1330 is not None and i1515 is not None:
-            r = run_trade(o, c, i1330, i1515, stop_px=o[i1330] * (1 - .004))
+            r = run_trade(o, c, i1330, len(o), stop_px=o[i1330] * (1 - .004))
             r and rec("S3 ETF 오후 추세 지속", p, d, *r, True)
 
 # ── 종목 전략 (5분봉) ──
 for code, df in L5.items():
     for d, (t, o, h, l, c, v, vw) in days(df).items():
-        i0 = at(t, "09:00"); i955 = at(t, "09:55"); i1000 = at(t, "10:00"); i1510 = at(t, "15:10")
-        if i0 is None or i1510 is None:
+        i0 = at(t, "09:00"); i955 = at(t, "09:55"); i1000 = at(t, "10:00"); i1510 = len(t)
+        if i0 is None:
             continue
         op = o[i0]
         e = etf5.get(d)
@@ -94,10 +95,10 @@ for code, df in L5.items():
                 for p in (.04, .06):
                     if rel <= -p and last5 >= .005:
                         ep = o[i1000]; xp = None
-                        for k in range(i1000, i1510):
+                        for k in range(i1000, i1510 - 1):
                             if c[k] <= ep * (1 - .015) or c[k] >= vw[k]:
                                 xp = o[k + 1]; break
-                        rec("S4 시장 대비 과매도 반등", p, d, ep, xp if xp is not None else o[i1510], False)
+                        rec("S4 시장 대비 과매도 반등", p, d, ep, xp if xp is not None else c[-1], False)
         # S5·S6·S7: 10:00~13:30 신호
         lo_rng = [k for k in range(len(t)) if "10:00" <= t[k] <= "13:30"]
         for p in (.04, .06):
@@ -131,8 +132,8 @@ L60 = D.load("60m")
 L60.pop(D.ETF, None)
 for code, df in L60.items():
     for d, (t, o, h, l, c, v, vw) in days(df).items():
-        i9, i10, i11, i15 = at(t, "09:00"), at(t, "10:00"), at(t, "11:00"), at(t, "15:00")
-        if None in (i9, i10, i11, i15):
+        i9, i10, i11, i15 = at(t, "09:00"), at(t, "10:00"), at(t, "11:00"), len(t)
+        if None in (i9, i10, i11):
             continue
         for p in (.04, .06):
             if c[i9] / o[i9] - 1 <= -p and c[i10] >= (o[i9] + c[i9]) / 2:
