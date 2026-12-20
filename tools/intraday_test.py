@@ -13,12 +13,12 @@ import intraday_data as D
 OUT = Path("research"); OUT.mkdir(exist_ok=True)
 
 
-def days(df):
+def days(df, min_bars=10):
     """하루 단위로 (시각 'HH:MM' 배열, O,H,L,C,V, VWAP) 묶음."""
     out = {}
     for d, g in df.groupby(df.index.normalize()):
         g = g[(g.index.strftime("%H:%M") >= "09:00") & (g.index.strftime("%H:%M") <= "15:25")]
-        if len(g) < 10:
+        if len(g) < min_bars:
             continue
         t = g.index.strftime("%H:%M").values
         o, h, l, c, v = (g[k].values.astype(float) for k in ("Open", "High", "Low", "Close", "Volume"))
@@ -131,7 +131,7 @@ for code, df in L5.items():
 L60 = D.load("60m")
 L60.pop(D.ETF, None)
 for code, df in L60.items():
-    for d, (t, o, h, l, c, v, vw) in days(df).items():
+    for d, (t, o, h, l, c, v, vw) in days(df, 5).items():
         i9, i10, i11, i15 = at(t, "09:00"), at(t, "10:00"), at(t, "11:00"), len(t)
         if None in (i9, i10, i11):
             continue
