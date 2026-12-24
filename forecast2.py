@@ -15,7 +15,7 @@ import numpy as np, pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.isotonic import IsotonicRegression
 from sklearn.metrics import roc_auc_score
-import setups as SX
+import setups as SX, books
 
 HS = (5, 20, 60)
 GRID = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 12]      # 일간 변동성(σ) 단위 거리
@@ -127,6 +127,14 @@ def build(prices: dict, caps: dict, log=print, live_path: Path | None = None):
             out_today.setdefault(codes[j], {})[str(Hh)] = round(float(p) * 100, 1) if v["ok"] else None
         if Hh == BH:
             pu_cal20 = (dd[ca], cc[ca], pc)
+    # ── 1개월 상대 전망(전체 종목 중 순위)과 예상 범위: 20년 검증에서 가장 잘 맞은 방식(tools/fc20.py의 C) ──
+    try:
+        rel, rmeta = _relative(P, X, F, liq, lc, log)
+        for c_, v_ in rel.items():
+            out_today.setdefault(c_, {}).update(v_)
+        meta["rel"] = rmeta
+    except Exception as e:
+        log("    상대 전망 실패", repr(e)[:200])
     # ── 먼저 닿을 확률 표 (보정 구간의 실제 경로, 오를 확률 3구간별) ──
     if pu_cal20 is not None:
         d0, c0, pc = pu_cal20
@@ -171,6 +179,59 @@ def build(prices: dict, caps: dict, log=print, live_path: Path | None = None):
             log("    실시간 검증 실패", e)
     meta["asof"] = str(idx[-1].date())
     return out_today, meta
+
+
+RANGE_Q = (-1.222, 1.106)                                       # 20거래일 수익률의 10%·90% 지점(변동성 단위, 2007~2026)
+
+
+def _relative(P, X, F, liq, lc, log):
+    H, C = 20, P["C"]
+    I = books.indicators(P, X)
+    G = {**F, "crsi": I["crsi"], "pctb": I["pctb"], "bw": I["bw"], "adx": I["adx"], "max20": I["r1"].rolling(20, min_periods=15).max(),
+         "s200": X["ma"][200] / X["ma"][200].shift(20) - 1, "r126": C.shift(20) / C.shift(126) - 1, "rsi2": X["rsi2"]}
+    mk = ("lmv", "mr20", "mr60")
+    nd, nc = C.shape
+    ok = liq & np.isfinite(C.values)
+    rows = np.append(np.arange(max(260, nd - 9 * 245), nd - 1, 5), nd - 1)
+    A = []
+    for k, v in G.items():
+        a = np.where(ok, v.values, np.nan)[rows]
+        A.append(v.values[rows] if k in mk else pd.DataFrame(a).rank(axis=1, pct=True).values)
+    A = np.stack(A, 2).astype(np.float32)
+    fr = np.full((len(rows), nc), np.nan)
+    m = rows + H < nd
+    fr[m] = lc[rows[m] + H] - lc[rows[m]]
+    fr[~ok[rows]] = np.nan
+    with np.errstate(all="ignore"):
+        y = (fr > np.nanmedian(np.where(np.isfinite(fr).any(1)[:, None], fr, 0), 1, keepdims=True)).astype(int)
+    fit = lambda i, j: HistGradientBoostingClassifier(max_iter=160, learning_rate=.05, max_leaf_nodes=31, min_samples_leaf=800, l2_regularization=5.0,
+                                                      random_state=0).fit(A[i, j], y[i, j])
+
+    def smp(mask):
+        i, j = np.nonzero(mask[:, None] & np.isfinite(fr))
+        q = np.random.default_rng(1).permutation(len(i))[:300000]
+        return i[q], j[q]
+    cut = nd - 250                                               # 최근 1년은 따로 떼어 확인
+    i, j = smp(rows + H < cut)
+    c1, ic = fit(i, j), []
+    for r in np.flatnonzero((rows >= cut) & m):
+        jj = np.flatnonzero(np.isfinite(fr[r]))
+        ic.append(np.corrcoef(pd.Series(c1.predict_proba(A[r, jj])[:, 1]).rank(), pd.Series(fr[r, jj]).rank())[0, 1])
+    ic = float(np.mean(ic))
+    c2 = fit(*smp(m))
+    jj = np.flatnonzero(ok[-1])
+    g = pd.Series(c2.predict_proba(A[-1, jj])[:, 1]).rank(pct=True).values * 100
+    unit = np.exp((F["lv20"].values[-1] + F["lv60"].values[-1]) / 2) * H ** .5
+    out = {}
+    for a, b in zip(jj, g):
+        o = {}
+        if ic > .03:                                             # 최근 1년에 통하지 않으면 전망을 내지 않는다
+            o["g20"] = round(float(b), 1)
+        if np.isfinite(unit[a]):
+            o["rg20"] = [round(float(np.exp(q * unit[a]) - 1) * 100, 1) for q in RANGE_Q]
+        out[P["codes"][a]] = o
+    log(f"    1개월 상대 전망: 최근 1년 순위상관 {ic:.3f} · {len(out)}종목")
+    return out, {"ic": round(ic, 3), "ok": ic > .03}
 
 
 def _live(path: Path, idx, C, today: dict, log):
