@@ -191,11 +191,11 @@ def _fetch_flow_one(code: str, years: int, demo: bool, index=None) -> pd.DataFra
         return prev
     from pykrx import stock
     end = pd.Timestamp.today()
-    start = end - pd.DateOffset(years=years, days=10)
+    start = end - pd.DateOffset(days=int(years * 365) + 10)
     first = max(start, index.min()) if index is not None and len(index) else start      # 상장한 지 10년이 안 된 종목은 상장일부터면 충분
     if prev is not None and prev.index.min() <= first + pd.Timedelta(days=30):
         start = prev.index.max() - pd.Timedelta(days=7)            # 이어받기: 최근 며칠만
-    parts, a = ([prev] if prev is not None and start > end - pd.DateOffset(years=years) else []), start
+    parts, a = ([prev] if prev is not None and start > end - pd.DateOffset(days=int(years * 365)) else []), start
     while a < end:                                        # 긴 기간은 2년 단위로 나눠 조회
         b = min(a + pd.DateOffset(years=2), end)
         for attempt in range(3):
@@ -209,17 +209,97 @@ def _fetch_flow_one(code: str, years: int, demo: bool, index=None) -> pd.DataFra
     if parts:
         df = pd.concat(parts)
         df = df[~df.index.duplicated(keep="last")].sort_index()
-        df = df[df.index >= end - pd.DateOffset(years=years, days=10)]
-        df.to_csv(f)
+        df = df[df.index >= end - pd.DateOffset(days=int(years * 365) + 10)]
+        (df if _settled(df.index.max()) else df.iloc[:-1]).to_csv(f)
         return df
     raise RuntimeError(f"{code} 매매동향 수집 실패")
 
 
-def fetch_flows(prices: dict, years: int, demo: bool = False, workers: int = 4,
+# ── 하루치 전 종목을 한 번에 ─────────────────────────────────────
+# 종목마다 따로 물으면 하루 수천 번이라 거래소가 중간부터 막는다(2026-12-21부터 절반쯤 실패). 날짜별 전 종목 조회는 하루 10여 번이면 된다.
+FLOW_INV = INST_PARTS + ["기타법인", "개인", "외국인", "기타외국인"]
+
+
+def _ask(fn, *a, tries: int = 4) -> pd.DataFrame:
+    """거래소 조회 한 번. 비어 있으면 쉬었다가 다시 묻고, 끝내 비면 빈 표."""
+    for k in range(tries):
+        try:
+            d = fn(*a)
+            if d is not None and len(d):
+                return d
+        except Exception:
+            pass
+        if k < tries - 1:
+            time.sleep(2 * (k + 1))
+    return pd.DataFrame()
+
+
+def _settled(day) -> bool:
+    """그날 투자자별 매매가 확정됐나(저녁 6시 반 이후)."""
+    return pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None) >= pd.Timestamp(day).normalize() + pd.Timedelta(hours=18, minutes=30)
+
+
+def flow_day(day):
+    """(종목 × 투자자 순매수 금액, 확정 여부). 받지 못하면 None."""
+    f = CACHE / "byday" / f"flow_{pd.Timestamp(day):%Y%m%d}.pkl"
+    if f.exists():
+        return pd.read_pickle(f), True
+    from pykrx import stock
+    s, out = f"{pd.Timestamp(day):%Y%m%d}", {}
+    for inv in FLOW_INV:
+        d = _ask(stock.get_market_net_purchases_of_equities_by_ticker, s, s, "ALL", inv, tries=4 if inv in ("개인", "외국인", "금융투자") else 2)
+        if len(d):
+            out[inv] = d["순매수거래대금"].astype(float)
+        elif inv in ("개인", "외국인", "금융투자"):
+            return None
+        time.sleep(.2)
+    X = pd.DataFrame(out).fillna(0.0)
+    X = pd.DataFrame({"개인": X["개인"], "외국인": X["외국인"] + X.get("기타외국인", 0.0), "기관합계": sum(X.get(c, 0.0) for c in INST_PARTS),
+                      **{c: X.get(c, pd.Series(0.0, X.index)) for c in ("연기금", "금융투자", "투신", "사모", "보험", "은행", "기타법인")}})
+    if _settled(day):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        X.to_pickle(f)
+    return X, _settled(day)
+
+
+def extend(prefix: str, prices: dict, day_fn, full, back: int = 15) -> tuple[dict, list]:
+    """종목별로 저장해 둔 자료에 빠진 거래일만 이어 붙인다. full(코드, 표): 앞쪽 기간이 충분한가.
+    돌려줌: ({코드: 표}, 처음부터 다시 받아야 하는 코드)"""
+    cal = [d for d in sorted(set().union(*[d.index[-back:] for d in list(prices.values())[:80]]))[-back:] if d <= fresh_day()]
+    old = {c: _read_cache(CACHE / f"{prefix}_{c}.csv") for c in prices}
+    ok = {c: v for c, v in old.items() if v is not None and cal and v.index.max() >= cal[0] and full(c, v)}
+    days = {}
+    for d in cal:
+        if any(v.index.max() < d for v in ok.values()):
+            days[d] = day_fn(d)
+            if days[d] is None:                                    # 중간이 비지 않게, 못 받은 날부터는 다음에 이어 받는다
+                del days[d]
+                break
+    out = {}
+    for c, v in ok.items():
+        L = [d for d in days if d > v.index.max()]
+        if L:
+            add = pd.DataFrame([days[d][0].loc[c] if c in days[d][0].index else pd.Series(0.0, days[d][0].columns) for d in L], index=pd.DatetimeIndex(L)).reindex(columns=v.columns).fillna(0.0)
+            fin = [d for d in L if days[d][1]]
+            if fin:
+                pd.concat([v, add.loc[fin]]).to_csv(CACHE / f"{prefix}_{c}.csv")
+            v = pd.concat([v, add])
+        out[c] = v
+    print(f"    {prefix} 이어받기: 거래일 {len(days)}일 · {len(out)}종목, 처음부터 {len(prices) - len(out)}종목", flush=True)
+    return out, [c for c in prices if c not in out]
+
+
+def fetch_flows(prices: dict, years: float, demo: bool = False, workers: int = 2,
                 progress=None) -> dict[str, pd.DataFrame]:
-    out, total, done = {}, len(prices), 0
+    if demo:
+        return {c: _demo_flow(c, df.index) for c, df in prices.items()}
+    if not prices:
+        return {}
+    start = pd.Timestamp.today() - pd.DateOffset(days=int(years * 365) + 10)
+    out, rest = extend("flow", prices, flow_day, lambda c, v: v.index.min() <= max(start, prices[c].index.min()) + pd.Timedelta(days=30))
+    total, done = len(rest), 0
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = {ex.submit(_fetch_flow_one, c, years, demo, df.index): c for c, df in prices.items()}
+        futs = {ex.submit(_fetch_flow_one, c, years, demo, prices[c].index): c for c in rest}
         for fu in as_completed(futs):
             done += 1
             try:

@@ -50,6 +50,26 @@ def _fetch_one(code: str) -> pd.DataFrame:
     return df
 
 
+def _short_day(day):
+    """(종목 × 공매도 거래량·잔고 수량, 확정). 잔고는 2영업일 늦게 나오므로 아직 없으면 None."""
+    import universe
+    from pykrx import stock
+    f, s, out = CACHE / "byday" / f"short_{pd.Timestamp(day):%Y%m%d}.pkl", f"{pd.Timestamp(day):%Y%m%d}", []
+    if f.exists():
+        return pd.read_pickle(f), True
+    for mk in ("KOSPI", "KOSDAQ"):
+        b = universe._ask(stock.get_shorting_balance_by_ticker, s, mk, tries=1 if (pd.Timestamp.today() - pd.Timestamp(day)).days <= 5 else 3)
+        v = universe._ask(stock.get_shorting_volume_by_ticker, s, mk) if len(b) else b
+        if not len(b) or not len(v):
+            return None
+        out.append(pd.DataFrame({"sv": v["공매도"].astype(float), "bal": b["공매도잔고"].astype(float)}))
+        time.sleep(.2)
+    X = pd.concat(out)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    X.to_pickle(f)
+    return X, True
+
+
 def _sample(code: str, px: pd.DataFrame, shares: float) -> pd.DataFrame:
     """미리보기·데모용 예시 자료 (실제 공매도 자료 아님)."""
     r = np.random.default_rng(int("".join(ch for ch in code if ch.isdigit()) or 1) % 2**32)
@@ -66,7 +86,7 @@ def _sample(code: str, px: pd.DataFrame, shares: float) -> pd.DataFrame:
     return df
 
 
-def fetch(codes, prices: dict, sample: bool, shares: dict | None = None, workers: int = 4, log=print) -> dict:
+def fetch(codes, prices: dict, sample: bool, shares: dict | None = None, workers: int = 2, log=print) -> dict:
     out = {}
     if sample:
         for c in codes:
@@ -74,8 +94,10 @@ def fetch(codes, prices: dict, sample: bool, shares: dict | None = None, workers
                 out[c] = _sample(c, prices[c], shares[c])
         return out
     from concurrent.futures import ThreadPoolExecutor, as_completed
+    import universe
+    out, rest = universe.extend("short", {c: prices[c] for c in codes if c in prices}, _short_day, lambda c, v: True, back=20)
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        fs = {ex.submit(_fetch_one, c): c for c in codes}
+        fs = {ex.submit(_fetch_one, c): c for c in rest}
         for k, fu in enumerate(as_completed(fs), 1):
             try:
                 out[fs[fu]] = fu.result()
