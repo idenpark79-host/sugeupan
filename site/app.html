@@ -2780,7 +2780,7 @@ async function vStock(code) {
       <div class="controls" style="margin-top:12px"><span id="spw"></span>${seg("tf", [["d", "일"], ["w", "주"], ["m", "월"]], st.tf || "d")}<button class="btn sm" id="indbtn" type="button" aria-expanded="false">지표</button></div>
       <div id="indw" hidden><div class="ovl" id="ovl"></div><div class="fcsel" id="fcsel"></div><div class="ind" id="ind"></div></div></section>
     <div id="ksum"><div class="skel"></div></div>
-    <section class="card mt"><div class="rets num" id="rets" style="border-top:0"></div><div class="kv num" style="border-top:1px solid var(--line)">${kv.map(([k, x]) => `<div><div class="k">${k}</div><div class="v">${x}</div></div>`).join("")}</div><div class="range" id="rng"></div></section>
+    <section class="card mt"><div class="rets num" id="rets" style="border-top:0"></div><div class="kv num" style="border-top:1px solid var(--line)">${(s.vol > 0 ? kv : kv.slice(4, 7)).filter(x => x[1] !== "").map(([k, x]) => `<div><div class="k">${k}</div><div class="v">${x}</div></div>`).join("")}</div><div class="range" id="rng"></div></section>
     <section class="card mt"><div class="card-h"><h2>더 자세히</h2></div><div class="tabs2" id="stabs"></div><div id="tbody"></div></section>
     ${cardF(`같은 업종 <small>${esc(thOf(s))}</small>`, thBy(thOf(s)) ? `<a class="more" href="#sector-${encodeURIComponent(thOf(s))}">섹터 동향</a>` : `<a class="more" href="#map" id="psec">업종 지도</a>`, `<div class="list" id="peers"></div>`, "mt")}`);
   rtWatch([code], q => { const x = q[code]; if (!x) return; const px = $(".sh .px", v), ch = $(".sh .ch", v); if (!px) return;
@@ -2818,6 +2818,7 @@ async function vStock(code) {
       return `<tr><td class="l num">${dt(r[0].slice(5))}</td><td class="num"><b>${n(r[4])}</b></td><td class="num ${cls(ch)}">${pct(ch)}</td><td class="num hide-m">${n(r[5], 0)}</td>
         <td class="num">${f("외국인")}</td><td class="num">${f("기관합계")}</td><td class="num hide-m">${f("연기금")}</td></tr>`; }).join("")}</tbody></table></div><p class="note" style="padding:8px 16px 12px">최근 20영업일 · 수급 억 원</p>`;
   $("#ksum").innerHTML = kSum(s, d, F);
+  if (d.halt != null) { $("#rets").remove(); $("#rng")?.remove(); }
   $("#indbtn").onclick = () => { const el = $("#indw"), o = el.hidden; el.hidden = !o; $("#indbtn").setAttribute("aria-expanded", o); $("#indbtn").classList.toggle("pri", o); };
   let on = new Set(store.get("ind", DEF_IND).filter(k => k !== "bt")), cum = true;
   const BT = null;

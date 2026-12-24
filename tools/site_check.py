@@ -39,7 +39,7 @@ async def main():
             await c.close()
         await b.close()
     (R / "site_check.json").write_text(json.dumps(out, ensure_ascii=False, indent=0))
-    (R / "site_shots.txt").write_text(json.dumps(shots))
+    (R / "site_shots.json").write_text(json.dumps(shots))
 
 
 asyncio.run(main())

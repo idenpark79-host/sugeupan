@@ -70,6 +70,7 @@ jobs:
           git rm -rf --cached . > /dev/null
           git add -f research/*.json || true
           git add -f research/*.enc* || true
-          git add -f research/*.txt research/*.csv || true
+          git add -f research/*.txt || true
+          git add -f research/*.csv || true
           git commit -m "연구 결과 $(TZ=Asia/Seoul date '+%F %H:%M')" || exit 0
           git push -f origin "HEAD:refs/heads/$OUT"
