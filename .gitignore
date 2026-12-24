@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+cache/
+cache20/
+cache_intra/
+research/
+live/
+site/data/
+site/index.html
+.DS_Store
