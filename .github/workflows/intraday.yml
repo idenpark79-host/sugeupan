@@ -1,22 +1,41 @@
 name: Wake 장중 시세
 
 on:
-  schedule:
-    - cron: "*/20 0-6 * * 1-5"     # 평일 09:00~15:40 (한국시간) 약 20분마다
-    - cron: "50 6 * * 1-5"         # 15:50 장 마감 종가
+  schedule:                          # 예약이 몇 시간씩 늦게 시작되므로 새벽부터 걸어 두고, 먼저 시작한 하나가 장 마감까지 맡는다(tools/intraday.py)
+    - cron: "7 17 * * 0-4"
+    - cron: "37 18 * * 0-4"
+    - cron: "7 20 * * 0-4"
+    - cron: "37 21 * * 0-4"
+    - cron: "7 23 * * 0-4"
+    - cron: "37 0 * * 1-5"
+    - cron: "7 2 * * 1-5"
+    - cron: "37 3 * * 1-5"
   workflow_dispatch:
 
 permissions:
   contents: write
-
-concurrency:
-  group: intraday
-  cancel-in-progress: true
+  actions: write
 
 jobs:
-  quick:
+  gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 355
+    outputs:
+      go: ${{ steps.g.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: g
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/intraday.py gate
+
+  morning:                           # 한 작업은 6시간까지라 둘로 나눈다
+    needs: gate
+    if: needs.gate.outputs.go == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    outputs:
+      go: ${{ steps.r.outputs.go }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,16 +44,31 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-site.txt
       - run: pip install -r requirements-site.txt
-      - name: 시세 스냅샷
-        run: python tools/intraday.py
-      - name: live 브랜치에 저장
+      - id: r
+        run: python tools/intraday.py loop 12:30
+
+  afternoon:
+    needs: morning
+    if: needs.morning.outputs.go == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-site.txt
+      - run: pip install -r requirements-site.txt
+      - run: python tools/intraday.py loop 15:52
+      - name: 장 마감 갱신 부르기 (16:07)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cp live/quick.json /tmp/quick.json
-          git config user.name "wake-bot"
-          git config user.email "wake-bot@users.noreply.github.com"
-          git checkout --orphan live
-          git rm -rf --cached . > /dev/null
-          cp /tmp/quick.json quick.json
-          git add -f quick.json
-          git commit -m "장중 시세 $(TZ=Asia/Seoul date '+%F %H:%M')"
-          git push -f origin live
+          python3 - <<'PY'
+          import time
+          from datetime import datetime, timedelta, timezone
+          n = datetime.now(timezone(timedelta(hours=9)))
+          time.sleep(max(0, (n.replace(hour=16, minute=7, second=0) - n).total_seconds()))
+          PY
+          gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main -f by=clock

@@ -5,3 +5,4 @@ yfinance>=0.2.40
 finance-datareader>=0.9.90
 pykrx>=1.2
 scikit-learn>=1.4
+lightgbm>=4.5

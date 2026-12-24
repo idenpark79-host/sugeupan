@@ -192,7 +192,8 @@ def _fetch_flow_one(code: str, years: int, demo: bool, index=None) -> pd.DataFra
     from pykrx import stock
     end = pd.Timestamp.today()
     start = end - pd.DateOffset(years=years, days=10)
-    if prev is not None and prev.index.min() <= start + pd.Timedelta(days=30):
+    first = max(start, index.min()) if index is not None and len(index) else start      # 상장한 지 10년이 안 된 종목은 상장일부터면 충분
+    if prev is not None and prev.index.min() <= first + pd.Timedelta(days=30):
         start = prev.index.max() - pd.Timedelta(days=7)            # 이어받기: 최근 며칠만
     parts, a = ([prev] if prev is not None and start > end - pd.DateOffset(years=years) else []), start
     while a < end:                                        # 긴 기간은 2년 단위로 나눠 조회

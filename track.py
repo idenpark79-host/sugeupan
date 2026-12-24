@@ -43,6 +43,9 @@ def add_today(tr: pd.DataFrame, date: str, picks: list, h: int, n: int = 10) -> 
 
 
 def _rule_of(src):
+    if str(src) == "wash":                                   # 급락 반등(rebound.py): 2일 RSI 65 초과 다음 날 시가, 최대 15거래일
+        import rebound
+        return ("rsi2", rebound.HMAX)
     try:
         import setups
         sx = setups.SETUPS.get(str(src))
@@ -54,6 +57,11 @@ def _rule_of(src):
         return r
     except Exception:
         return None
+
+
+def _rsi2(c):
+    import rebound
+    return rebound.rsi(c.to_frame(), 2).iloc[:, 0]
 
 
 def update(tr: pd.DataFrame, prices: dict, cost: float = 0.0025) -> pd.DataFrame:
@@ -75,13 +83,13 @@ def update(tr: pd.DataFrame, prices: dict, cost: float = 0.0025) -> pd.DataFrame
         if rule:                                   # 매매 기법 추천: 백테스트와 같은 규칙(종가 기준 손절·이평선 청산, 다음 날 시가 매도)
             kind, hmax = rule[0], rule[1]
             cl = df.Close.astype(float)
-            mav = {"ma5": cl.rolling(5).mean(), "ma10": cl.rolling(10).mean(), "ma20": cl.rolling(20).mean()}.get(kind)
+            mav = {"ma5": cl.rolling(5).mean(), "ma10": cl.rolling(10).mean(), "ma20": cl.rolling(20).mean(), "rsi2": _rsi2(cl)}.get(kind)
             seq = after.iloc[:hmax]
             for k, (t, row) in enumerate(seq.iterrows(), 1):
                 hit_s = row.Close <= r.stop
                 hit_t = False
                 if mav is not None and pd.notna(mav.get(t)):
-                    hit_t = row.Close > mav[t] if kind == "ma5" else row.Close < mav[t]
+                    hit_t = mav[t] > 65 if kind == "rsi2" else row.Close > mav[t] if kind == "ma5" else row.Close < mav[t]
                 if hit_s or hit_t:
                     nxt = after.iloc[k] if k < len(after) else None
                     if nxt is None:
@@ -140,7 +148,7 @@ def _summary(tr: pd.DataFrame) -> dict:
 
 
 def summary(tr: pd.DataFrame) -> dict:
-    return {"h": {str(h): _summary(tr[tr.h == h]) for h in (5, 10, 20, 60)}}
+    return {"h": {str(h): _summary(tr[tr.h == h]) for h in (5, 10, 15, 20, 60)}}
 
 
 def history(tr: pd.DataFrame, prices: dict, kospi: pd.Series | None = None, days: int = 120) -> dict:
@@ -195,13 +203,16 @@ def exit_signals(tr: pd.DataFrame, prices: dict, lookback_days: int = 120) -> di
         after = df[df.index > pd.Timestamp(r.date)]
         if not len(after):
             continue
-        mav = {"ma5": cl.rolling(5).mean(), "ma10": cl.rolling(10).mean(), "ma20": cl.rolling(20).mean()}.get(kind)
+        mav = {"ma5": cl.rolling(5).mean(), "ma10": cl.rolling(10).mean(), "ma20": cl.rolling(20).mean(), "rsi2": _rsi2(cl)}.get(kind)
         reason, since = None, None
         for k, (t, row) in enumerate(after.iloc[:hmax].iterrows(), 1):
             if pd.notna(r.stop) and row.Close <= float(r.stop):
                 reason, since = "손절가 이하 종가", t
                 break
             if mav is not None and pd.notna(mav.get(t)):
+                if kind == "rsi2" and mav[t] > 65:
+                    reason, since = "단기 반등", t
+                    break
                 if kind == "ma5" and row.Close > mav[t]:
                     reason, since = "5일선 회복", t
                     break

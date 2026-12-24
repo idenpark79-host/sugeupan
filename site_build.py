@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -87,6 +88,20 @@ def dump(name, obj):
     except ValueError:
         s = json.dumps(_clean(obj), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     p.write_text(s, encoding="utf-8")
+
+
+def _retry(fn, label, n=4):
+    for a in range(n):
+        try:
+            r = fn()
+            if r is not None and len(r):
+                return r
+            raise RuntimeError("빈 자료")
+        except Exception as e:
+            log(f"  {label} 실패 {a + 1}/{n}", str(e)[:80])
+            if a == n - 1:
+                raise
+            time.sleep(5 * (a + 1))
 
 
 def pmap(fn, items, workers, label):
@@ -273,6 +288,26 @@ class Source:
         import FinanceDataReader as fdr
         start = (pd.Timestamp(self.day) - pd.Timedelta(days=3700)).strftime("%Y-%m-%d")
         return rawdata._normalize(fdr.DataReader(code, start))
+
+    def etf(self, code) -> pd.DataFrame:
+        if self.demo:
+            return rawdata.demo_series(code, 700)
+        import FinanceDataReader as fdr
+        return _retry(lambda: rawdata._normalize(fdr.DataReader(code, (pd.Timestamp(self.day) - pd.Timedelta(days=900)).strftime("%Y-%m-%d"))), f"ETF {code}")
+
+    def us(self, sym) -> pd.Series:
+        """미국 지수 종가(^VIX, ^IXIC). 받지 못하면 지난번에 받아 둔 값."""
+        if self.demo:
+            c = rawdata.demo_series(sym, 700).Close
+            return c / c.mean() * 18 if sym == "^VIX" else c
+        f = ROOT / "cache" / f"us_{sym.strip('^')}.csv"
+        try:
+            c = _retry(lambda: rawdata.fetch(sym, "2y")["Close"].dropna(), sym)
+            f.parent.mkdir(exist_ok=True)
+            c.to_csv(f)
+            return c
+        except Exception:
+            return pd.read_csv(f, index_col=0, parse_dates=True).iloc[:, 0]
 
     def rank(self, market: str, investor: str, start: str) -> pd.DataFrame:
         if self.demo:
@@ -522,8 +557,8 @@ MET_FIELDS = ["r1w", "r1m", "r3m", "r6m", "r1y", "rsi", "hi52", "lo52", "volr", 
               "frg1", "frg5", "frg20", "frgS", "inst1", "inst5", "inst20", "instS", "pen1", "pen5", "pen20", "penS"]
 
 
-SHARE = {"title": "Wake · 수급이 말하고, 차트가 증명한다",
-         "desc": "외국인·기관 수급과 기술적 분석으로 고른 추천종목. 10년 데이터로 검증.",
+SHARE = {"title": "Wake · 오늘 살 것과 팔 것",
+         "desc": "시장이 급락한 날에만 종목을 사고, 평소에는 미국·금·한국 ETF에 나눠 둡니다.",
          "url": "https://idenpark79-host.github.io/sugeupan/"}
 
 
@@ -543,15 +578,18 @@ def _share_meta():
 
 
 def write_index():
-    """app.html(본문)을 완전한 HTML 문서로 감싸 GitHub Pages용 index.html 생성."""
-    body = (ROOT / "site" / "app.html").read_text(encoding="utf-8")
+    """app.html(머리말 + 본문)을 완전한 HTML 문서로 감싸 GitHub Pages용 index.html 생성."""
+    src = (ROOT / "site" / "app.html").read_text(encoding="utf-8")
+    cut = src.index('<div class="app">')
+    head = re.sub(r"<title>.*?</title>\s*|<meta name=\"description\"[^>]*>\s*", "", src[:cut])          # 제목·설명은 _share_meta가 넣는다
     (ROOT / "site" / "index.html").write_text(
         '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         + _share_meta() +
-        '<meta name="theme-color" content="#F5F6F8"><style>:root{padding-top:env(safe-area-inset-top,0px)}'
-        'body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>'
-        '</head><body>' + body + '</body></html>', encoding="utf-8")
+        '<script>try{var t=JSON.parse(localStorage.getItem("wk_theme"));if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>'
+        '<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>'
+        '<style>:root{padding-top:env(safe-area-inset-top,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>'
+        + head + '</head><body>' + src[cut:] + '</body></html>', encoding="utf-8")
 
 
 def signal_stats(src, lst, sc, pn, scan_prices, years):
@@ -674,6 +712,50 @@ def sync_rec_views(views: dict, rt: dict | None = None):
     dump("rec.json", rec)
 
 
+def build_trade(src: Source, lst: pd.DataFrame, px: dict, live: bool) -> dict:
+    """급락 반등 신호(rebound.py) → 자산 배분·모의계좌(plan.py). live=False면 저장소의 기록을 건드리지 않는다."""
+    import plan, rebound
+    log("급락 반등 신호·모의계좌")
+    u = lst[lst.Code.str.endswith("0") & ~lst.Name.str.contains("스팩|리츠")]
+    names, mk = dict(zip(u.Code, u.Name)), dict(zip(u.Code, u.Market))
+    P = rebound.panel({c: px[c] for c in u.Code if c in px})
+    kospi = src.index("KOSPI", days=900)["Close"].astype(float)
+    X = rebound.features(P, kospi, src.us("^VIX"), src.us("^IXIC"), np.array([mk.get(c) == "KOSDAQ" for c in P["C"].columns]))
+    days = rebound.today(X, P, names, mk, days=8)
+    etf = {k: src.etf(v[0]) for k, v in plan.ETF.items()}
+    # 신호 세기 기록(매수선 = 100)
+    T = ROOT / "track"
+    sf = T / "signal.csv"
+    sig = dict(line.split(",") for line in sf.read_text().split()) if sf.exists() else {}
+    for d in days:
+        sig.setdefault(d["date"], str(round(max(0.0, d["best"]) / rebound.TH, 1)))
+    sig[days[-1]["date"]] = str(round(max(0.0, days[-1]["best"]) / rebound.TH, 1))
+    hist = [[k, float(v)] for k, v in sorted(sig.items())][-260:]
+    pf = T / "paper.json" if live else OUT / "_paper.json"
+    if not live and (T / "paper.json").exists():
+        shutil.copy(T / "paper.json", pf)
+    A, tg = plan.run(pf, [pd.Timestamp(d["date"]) for d in days], px, etf, kospi, {d["date"]: d["picks"] for d in days}, {d["date"]: d["br"] / 100 for d in days})
+    V = plan.view(A, px, etf, tg)
+    if live:
+        T.mkdir(exist_ok=True)
+        pf.write_text(json.dumps(A, ensure_ascii=False, indent=1), encoding="utf-8")
+        sf.write_text("\n".join(f"{k},{v}" for k, v in sorted(sig.items())) + "\n")
+    else:
+        pf.unlink(missing_ok=True)
+    rows = {r["code"]: {**r, "sig": round(r["exp"] / rebound.TH, 1)} for r in days[-1]["rows"]}
+    for c, r in rows.items():
+        r["line"] = round(rebound.sell_line(px[c].Close) or 0)
+    buy = [b["code"] for b in V["buy"]]
+    held = {h["code"] for h in V["hold"]}
+    kr, cd = tg["kr"], plan.ETF["cd"]
+    log(f"    신호 {hist[-1][1]} · 살 종목 {[rows[c]['name'] for c in buy]} · 배분 {[(a['k'], a['w']) for a in V['alloc']]}")
+    return {"asof": days[-1]["date"], "sig": {"now": hist[-1][1], "th": 100, "hist": hist}, "per": rebound.PER * 100,
+            "picks": [{**rows[c], "setup": "wash"} for c in buy], "near": [r for c, r in rows.items() if c not in buy and c not in held and r["sig"] >= 30][:5],
+            "paper": V, "book": {"wash": {"name": "급락 반등"}}, "alloc": V["alloc"],
+            "etf": {"on": kr["on"], "code": plan.ETF["kr"][0], "name": plan.ETF["kr"][1], "close": V["alloc"][1]["close"], "r60": kr["r60"], "breadth": kr["breadth"]},
+            "cash_etf": {"code": cd[0], "name": cd[1], "close": V["alloc"][-1]["close"]}}
+
+
 def build_rec(rt: dict | None, lst, src, prices: dict, demo: bool, sx: dict | None = None):
     """추천종목(rec.json: 매매 기법별 신호)과 실제 추천 누적 성적(track.json)."""
     log("추천·누적 성적")
@@ -700,13 +782,10 @@ def build_rec(rt: dict | None, lst, src, prices: dict, demo: bool, sx: dict | No
             if op:
                 p["op"] = {k: op[k] for k in ("lv", "lab", "score", "theme")}
     asof = (rt or {}).get("meta", {}).get("asof") or (sx or {}).get("asof")
-    # 이전 방식(스윙·중장기 점수 상위)은 하락장에서 무너져 매매 기법 기반 추천(sx)으로 교체 — h는 비워 둠
-    tech = None
-    try:                                   # 차트 강의 기법 10년 검증 (tools/cp_research.py 결과 요약)
-        tech = json.loads((ROOT / "research_static" / "techniques.json").read_text(encoding="utf-8"))
-    except Exception:
-        pass
-    dump("rec.json", {"ok": True, "asof": asof, "h": {}, "sx": sx, "market": mkt, "tech": tech})
+    dump("rec.json", {"ok": True, "asof": asof, "h": {}, "sx": sx, "market": mkt})
+    cv = ROOT / "research_static" / "curve20.json"                  # 20년 모의 결과(tools/rebound_study.py가 만든 값)
+    if cv.exists():
+        shutil.copy(cv, OUT / "curve.json")
     day = pd.Timestamp(src.day).strftime("%Y-%m-%d")
     path = (OUT / "_track_demo.csv") if (demo or src.sample_flow) else (ROOT / "track" / "picks.csv")
     tr = track.load(path)
@@ -722,17 +801,9 @@ def build_rec(rt: dict | None, lst, src, prices: dict, demo: bool, sx: dict | No
                 pass
     tr = track.update(tr, {**prices, **extra})
     if sx and sx["picks"]:
-        import setups as _sx
-        for hh in sorted({_sx.RULES[sx["book"][p["setup"]]["rule"]][1] for p in sx["picks"]}):
-            L = []
-            for p in sx["picks"]:
-                b = sx["book"][p["setup"]]
-                if _sx.RULES[b["rule"]][1] != hh:
-                    continue
-                s_ = b["stat"]["now"] if b["basis"] == "now" else b["stat"]["all"]
-                L.append({**p, "prob": (s_ or {}).get("win", 0) / 100, "exp": (s_ or {}).get("avg", 0) / 100, "grade": p["setup"],
-                          "target": p["target"] or p["close"] * 1.2})
-            tr = track.add_today(tr, day, L, h=hh, n=20)
+        import rebound as _rb
+        L = [{**p, "prob": 0.7, "exp": p["exp"] / 100, "grade": "wash", "target": p["line"] or p["close"] * 1.05} for p in sx["picks"]]
+        tr = track.add_today(tr, sx["asof"], L, h=_rb.HMAX, n=20)
     if not (demo or src.sample_flow):
         path.parent.mkdir(exist_ok=True)
         tr.to_csv(path, index=False)
@@ -760,10 +831,14 @@ def main():
     ap.add_argument("--demo", action="store_true")
     ap.add_argument("--offline", help="공개 일별 시세(marcap) 폴더 — 로컬 미리보기용")
     ap.add_argument("--no-ai", action="store_true")
+    ap.add_argument("--ui", action="store_true", help="자료는 그대로 두고 화면(index.html)만 새로")
     ap.add_argument("--max-detail", type=int, default=0, help="상세 데이터 종목 수 제한 (미리보기용)")
     args = ap.parse_args()
     write_index()
-    t0 = time.time()
+    if args.ui:
+        assert (OUT / "meta.json").exists(), "화면 자료가 없습니다"
+        return
+    t0, began = time.time(), datetime.now(KST)
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
@@ -835,41 +910,11 @@ def main():
             log("AI 스캔 실패", e)
     build_patterns(pstats)
     dump("bt.json", {"ok": False})
-    sx = None
-    if ext_prices:
-        log("매매 기법 검증·오늘 신호")
-        try:
-            import setups
-            try:
-                kos_ = src.index("KOSPI", days=420)["Close"]
-            except Exception:
-                kos_ = None
-            sx = setups.build(ext_prices, dict(zip(lst.Code, lst.Marcap)), dict(zip(lst.Code, lst.Name)),
-                              flows=None if (src.demo or src.sample_flow) else scan_flows, ops=(rt or {}).get("ops"), log=log,
-                              markets=dict(zip(lst.Code, lst.Market)) if "Market" in lst.columns else None, kospi=kos_)
-            def _etf_close(code, demo_px):
-                if src.demo:
-                    return demo_px
-                import FinanceDataReader as fdr
-                return float(fdr.DataReader(code, (pd.Timestamp.today() - pd.Timedelta(days=14)).strftime("%Y-%m-%d"))["Close"].iloc[-1])
-            if sx.get("etf"):
-                try:
-                    sx["etf"]["close"] = _etf_close(setups.POLICY["etf"], 35000)
-                except Exception as e:
-                    log("ETF 가격 실패", e)
-            try:
-                sx["cash_etf"] = {"code": setups.POLICY["cash_etf"], "name": setups.POLICY["cash_etf_name"], "close": _etf_close(setups.POLICY["cash_etf"], 58000)}
-            except Exception as e:
-                log("CD금리 ETF 가격 실패", e)
-            diag = {"ok": True, "asof": sx["asof"], "regime": sx["regime"], "picks": [[p["code"], p["name"], p["setup"]] for p in sx["picks"]],
-                    "book": {k: [b["ok"], b["edge"], b["count"]] for k, b in sx["book"].items()}}
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            log("매매 기법 실패", e)
-            diag = {"ok": False, "err": traceback.format_exc()[-3000:]}
-        if not (args.demo or src.sample_flow):
-            (ROOT / "track" / "sx_diag.json").write_text(json.dumps(diag, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    detail = lst[lst.Marcap >= SITE["chart_min_marcap"]].sort_values("Marcap", ascending=False).Code.tolist()
+    log("나머지 종목 시세")                              # 신호는 전 종목으로 계산하고, 종목 화면도 같은 시세를 쓴다
+    all_px = {**ext_prices, **scan_prices}
+    all_px.update({c: d for c, d in pmap(src.hist, [c for c in detail if c not in all_px], 8, "시세").items() if d is not None and len(d)})
+    sx = build_trade(src, lst, all_px, not (args.demo or src.sample_flow))
     if ext_prices:
         log("오를 확률·먼저 닿을 확률 학습·검증")
         try:
@@ -885,10 +930,9 @@ def main():
             import traceback
             traceback.print_exc()
             log("오를 확률 실패", e)
-    build_rec(rt, lst, src, {**ext_prices, **scan_prices}, args.demo, sx)
+    build_rec(rt, lst, src, all_px, args.demo, sx)
     ai_today = {c: {"20": [o["score"]]} for c, o in ((rt or {}).get("ops") or {}).items()}   # 퀀트 스코어 = 투자의견 점수
 
-    detail = lst[lst.Marcap >= SITE["chart_min_marcap"]].sort_values("Marcap", ascending=False).Code.tolist()
     if args.max_detail:
         keep = (set(detail[:args.max_detail]) | set(DEMO_REAL)
                 | {p["code"] for k, h in ((rt or {}).get("picks") or {}).items() if k != "market" for p in (h.get("list", []) if k == "warn" else h["picks"])})
@@ -898,8 +942,8 @@ def main():
         dump("investors.json", {"ok": False})
     if not (OUT / "short.json").exists():
         dump("short.json", {"ok": False})
-    metrics, views = build_details(src, lst, detail, flowset, scan_prices, scan_flows, pstats, ai_today, rt, ext_prices, short_ctx)
-    del ext_prices
+    metrics, views = build_details(src, lst, detail, flowset, scan_prices, scan_flows, pstats, ai_today, rt, all_px, short_ctx)
+    del ext_prices, all_px
     have = {p.stem for p in (OUT / "s").glob("*.json")}
     have_flow = {c for c in have if c in flowset}
     build_listing(lst, have, have_flow, metrics, sectors_map, views, ai_today, rt)
@@ -912,8 +956,13 @@ def main():
         dump("themes.json", {"ok": False})
     sync_rec_views(views, rt)
     now = datetime.now(KST)
-    dump("meta.json", {"updated": now.strftime("%Y-%m-%d %H:%M"), "asof": pd.Timestamp(src.day).strftime("%Y-%m-%d"),
+    dump("meta.json", {"updated": now.strftime("%Y-%m-%d %H:%M"), "began": began.strftime("%Y-%m-%d %H:%M"), "asof": pd.Timestamp(src.day).strftime("%Y-%m-%d"),
                        "demo": args.demo, "sampleFlow": bool(src.sample_flow)})
+    if not (args.demo or src.sample_flow):                  # 자료가 비면 올리지 않는다(지난 화면을 그대로 둠)
+        mk = json.loads((OUT / "market.json").read_text(encoding="utf-8"))
+        ix = {x["name"] for x in mk["indices"]}
+        if len(lst) < 2000 or len(have) < 2000 or not {"KOSPI", "KOSDAQ"} <= ix or not sx.get("paper"):
+            raise SystemExit(f"자료가 모자라 올리지 않습니다: 종목 {len(lst)}, 상세 {len(have)}, 지수 {sorted(ix)}")
     log(f"완료 {time.time() - t0:.0f}초 · {sum(f.stat().st_size for f in OUT.rglob('*.json')) / 1e6:.1f}MB")
 
 
