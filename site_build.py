@@ -571,7 +571,8 @@ def _share_meta():
             f'<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
             f'<meta property="og:locale" content="ko_KR"><meta name="twitter:card" content="summary_large_image">'
             f'<link rel="icon" type="image/png" href="favicon.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">'
-            f'<meta name="apple-mobile-web-app-title" content="Wake">')
+            f'<link rel="manifest" href="manifest.webmanifest"><meta name="apple-mobile-web-app-title" content="Wake">'
+            f'<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">')
 
 
 def write_index():
@@ -718,7 +719,10 @@ def build_trade(src: Source, lst: pd.DataFrame, px: dict, live: bool) -> dict:
     P = rebound.panel({c: px[c] for c in u.Code if c in px}, shares={c: m / p for c, m, p in zip(u.Code, u.Marcap, u.Close) if p > 0})
     kospi = src.index("KOSPI", days=900)["Close"].astype(float)
     X = rebound.features(P, kospi, src.us("^VIX"), src.us("^IXIC"), np.array([mk.get(c) == "KOSDAQ" for c in P["C"].columns]))
-    days = rebound.today(X, P, names, mk, days=8)
+    loss = {c for c, e in zip(u.Code, u.EPS) if not e > 0} if "EPS" in u else None       # 적자 기업은 거래소 투자지표에서 EPS가 0
+    adm = universe.admin_codes(src.day) if live else None
+    log(f"    사지 않는 종목: 적자 {len(loss) if loss is not None else '모름'} · 관리·주의환기 {len(adm) if adm is not None else '모름'}")
+    days = rebound.today(X, P, names, mk, days=8, loss=loss, admin=adm)
     etf = {k: src.etf(v[0]) for k, v in plan.ETF.items()}
     # 신호 세기 기록(매수선 = 100)
     T = ROOT / "track"
@@ -743,11 +747,12 @@ def build_trade(src: Source, lst: pd.DataFrame, px: dict, live: bool) -> dict:
     for c, r in rows.items():
         r["line"] = round(rebound.sell_line(px[c].Close) or 0)
     buy = [b["code"] for b in V["buy"]]
+    more = {b["code"] for b in V["buy"] if b.get("add")}
     held = {h["code"] for h in V["hold"]}
     kr, cd = tg["kr"], plan.ETF["cd"]
     log(f"    신호 {hist[-1][1]} · 살 종목 {[rows[c]['name'] for c in buy]} · 배분 {[(a['k'], a['w']) for a in V['alloc']]}")
-    return {"asof": days[-1]["date"], "sig": {"now": hist[-1][1], "th": 100, "hist": hist}, "per": rebound.PER * 100,
-            "picks": [{**rows[c], "setup": "wash"} for c in buy], "near": [r for c, r in rows.items() if c not in buy and c not in held and r["sig"] >= 30][:5],
+    return {"asof": days[-1]["date"], "sig": {"now": hist[-1][1], "th": 100, "hist": hist}, "per": round(rebound.PER * 100, 1), "day": rebound.PER_DAY, "slots": rebound.SLOTS,
+            "picks": [{**rows[c], "setup": "wash", **({"add": True} if c in more else {})} for c in buy], "near": [r for c, r in rows.items() if c not in buy and c not in held and r["sig"] >= 30][:5],
             "paper": V, "book": {"wash": {"name": "급락 반등"}}, "alloc": V["alloc"],
             "etf": {"on": kr["on"], "code": plan.ETF["kr"][0], "name": plan.ETF["kr"][1], "close": V["alloc"][1]["close"], "r60": kr["r60"], "breadth": kr["breadth"]},
             "cash_etf": {"code": cd[0], "name": cd[1], "close": V["alloc"][-1]["close"]}}

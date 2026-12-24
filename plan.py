@@ -110,7 +110,7 @@ def step(A: dict, d, prices: dict, etf: dict, day_picks: list, tg: dict, kospi_c
                 need = sum(b["amt"] for b in pl["buy"]) * 1.01 - A["cash"]
         for b in pl["buy"]:
             r = _row(prices[b["code"]], d) if b["code"] in prices else None
-            if r is None or len(A["pos"]) >= R.SLOTS or any(p["code"] == b["code"] for p in A["pos"]):
+            if r is None or len(A["pos"]) >= R.SLOTS or sum(p["code"] == b["code"] for p in A["pos"]) >= R.LOTS:
                 continue
             o, l = float(r.Open), float(r.Low)
             fill = o if o <= b["limit"] else b["limit"] if l <= b["limit"] else None
@@ -148,9 +148,13 @@ def step(A: dict, d, prices: dict, etf: dict, day_picks: list, tg: dict, kospi_c
         p["sell"] = bool(p.get("sell") or r2 > R.RSI_EXIT or p["n"] >= R.HMAX or c.iloc[-1] <= p["px"] * (1 - R.STOP))
         p["why"] = "단기 반등" if r2 > R.RSI_EXIT else "보유 15일" if p["n"] >= R.HMAX else "손절" if p["sell"] else None
         p["line"] = round(R.sell_line(c) or 0)
-    held = {p["code"] for p in A["pos"]}
+    held = {}
+    for p in A["pos"]:
+        held.setdefault(p["code"], []).append(p)
+    more = lambda x: len(L := held.get(x["code"], [])) < R.LOTS and all(not p.get("sell") and x["close"] <= p["px"] for p in L)     # 처음이거나, 더 싸진 종목 한 번 더
     free = R.SLOTS - sum(not p.get("sell") for p in A["pos"])
-    buy = [{"code": x["code"], "name": x["name"], "amt": round(R.PER * eq), "limit": x["limit"], "close": x["close"]} for x in day_picks if x["code"] not in held][:max(0, min(free, R.PER_DAY))]
+    buy = [{"code": x["code"], "name": x["name"], "amt": round(R.PER * eq), "limit": x["limit"], "close": x["close"], **({"add": True} if x["code"] in held else {})}
+           for x in day_picks if more(x)][:max(0, min(free, R.PER_DAY))]
     A["plan"] = {"date": str(d.date()), "eq": round(eq), "buy": buy, "sell": [p["code"] for p in A["pos"] if p.get("sell")], "w": {k: tg[k]["w"] for k in ("kr", "us", "gold")}}
     A["hist"].append([str(d.date()), round(eq), round(float(kospi_close), 2)])
     A["last"] = str(d.date())
@@ -162,8 +166,14 @@ def view(A: dict, prices: dict, etf: dict, tg: dict) -> dict:
     d = A["last"]
     eq = equity(A, prices, etf, d)
     pct = lambda v: round(v / eq * 100, 1)
-    hold = [{"code": p["code"], "name": p["name"], "px": round(p["px"], 2), "now": _last(prices[p["code"]], d) if p["code"] in prices else p["px"], "d": p["d"], "n": p["n"],
-             "sell": bool(p.get("sell")), "why": p.get("why"), "line": p.get("line"), "w": pct(p["q"] * (_last(prices[p["code"]], d) if p["code"] in prices else p["px"]))} for p in A["pos"]]
+    G = {}                                                            # 같은 종목 두 몫은 한 줄로. 한 몫만 팔 때는 따로 보여 준다
+    for p in A["pos"]:
+        G.setdefault((p["code"], bool(p.get("sell"))), []).append(p)
+    hold = []
+    for (c, sell), L in G.items():
+        q, now = sum(p["q"] for p in L), _last(prices[c], d) if c in prices else L[0]["px"]
+        hold.append({"code": c, "name": L[0]["name"], "px": round(sum(p["q"] * p["px"] for p in L) / q, 2), "now": now, "d": L[0]["d"], "n": L[0]["n"], "sell": sell,
+                     "why": L[0].get("why"), "line": L[0].get("line"), "w": pct(q * now), "lots": len(L), "part": (c, not sell) in G})
     for h in hold:
         h["ret"] = round((h["now"] / h["px"] - 1) * 100, 2)
     n_buy = len(A["plan"]["buy"])

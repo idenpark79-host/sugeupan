@@ -56,6 +56,26 @@ def assets():
     return ret, W, np.array([t for *_, t in px.values()])
 
 
+def avoid(T, J):
+    """그날 사지 않는 종목이었나(rebound.risky). 적자 여부는 그때까지 나온 마지막 월말 투자지표의 EPS로 본다. 관리종목 이력은 없어서 빼고 계산한다."""
+    if hasattr(S, "A"):
+        tm, eps = pd.to_datetime(S.A["fund_t"]), S.A["fund"][:, :, 4]
+    else:
+        F = sorted((S.universe.CACHE / "fund").glob("*.pkl"))
+        tm, eps = pd.to_datetime([f.stem for f in F]), np.full((len(F), nc), np.nan, np.float32)
+        for i, f in enumerate(F):
+            d = pd.read_pickle(f)
+            d.index = [str(x).zfill(6) for x in d.index]
+            eps[i] = pd.to_numeric(d["EPS"], errors="coerce")[~d.index.duplicated()].reindex(S.cols).values
+    k = np.searchsorted(tm, idx[T], side="right") - 1
+    loss = ~(np.where(k >= 0, eps[np.maximum(k, 0), J], np.nan) > 0)
+    cap, kq, out = S.P["capT"].values[T, J], np.asarray(S.IS_KQ)[J], np.zeros(len(T), bool)
+    o = np.argsort(T, kind="stable")
+    for g in np.split(o, np.flatnonzero(np.diff(T[o])) + 1):
+        out[g] = R.risky(idx[T[g[0]]], np.nan_to_num(cap[g]), kq[g], loss[g])
+    return out
+
+
 def simulate(T, J, p, A, th=R.TH, extra=0.0):
     """p: 기대 순수익. extra: 왕복 비용을 더 얹어 본다."""
     ret, W, tax = A
@@ -69,7 +89,7 @@ def simulate(T, J, p, A, th=R.TH, extra=0.0):
     EX = R.rsi(S.P["C"], 2).values > R.RSI_EXIT
     z = np.zeros((1, 1))
     return engine.sim(O, S.Hv, S.Lv, S.Cv, S.last_valid, HX, S.LOCK_UP, S.LOCK_DN, EX, z, cs, d.j.values.astype(np.int64), np.ones(len(d)), np.zeros(len(d), np.int64), np.zeros(1),
-                      R.PER, R.SLOTS, R.PER_DAY, R.PER * R.PER_DAY + .002, R.HMAX, R.STOP, R.LIMIT, 0, 0, 0.0, S.SELL_T + extra, .0005, S.CASH_D, ret, W, np.full(3, .0005), tax, .02, d0, d1, 1e7, False)
+                      R.PER, R.SLOTS, R.PER_DAY, R.PER * R.PER_DAY + .002, R.HMAX, R.STOP, R.LIMIT, 0, 0, 0.0, S.SELL_T + extra, .0005, S.CASH_D, ret, W, np.full(3, .0005), tax, .02, d0, d1, 1e7, False, R.LOTS)
 
 
 def seg(a, b):
@@ -87,11 +107,12 @@ def met(res, a, b):
 
 def main():
     res = TR.main(S, yh("^VIX"), yh("^IXIC"), check=True, dest=str(OUT))
-    T, J, p = res["T"], res["J"], res["p"]
+    T, J, raw = res["T"], res["J"], res["p"]
+    p = np.where(avoid(T, J), np.nan, raw)
     A = assets()
     rep = {}
-    for nm, kw in (("기준", {}), ("문턱 2.5%", {"th": .025}), ("문턱 3.25%", {"th": .0325}), ("비용 +1%p", {"extra": .01})):
-        r = simulate(T, J, p, A, **kw)
+    for nm, q, kw in (("기준", p, {}), ("문턱 2.5%", p, {"th": .025}), ("문턱 3.25%", p, {"th": .0325}), ("비용 +1%p", p, {"extra": .01}), ("피하는 종목 없이", raw, {})):
+        r = simulate(T, J, q, A, **kw)
         rep[nm] = {k: met(r, *seg(*v)) for k, v in (("전체", ("2007-01-01", "2099-12-31")), ("2007~16", ("2007-01-01", "2016-12-31")), ("2017~", ("2017-01-01", "2099-12-31")))}
         S.log(nm, rep[nm])
     r = simulate(T, J, p, A)

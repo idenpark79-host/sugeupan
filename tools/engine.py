@@ -9,7 +9,7 @@ def _tick(p):
 
 @njit(cache=True)
 def sim(O, H, L, C, LV, HX, LU, LD, EX, XP, cs, cj, cw, cg, clim, per, slots, orders, day_cap, hmax, stop_pct, lim, entry, exitm, slip, sell_t, buy_c, cash_d,
-        R, TW, ac, atax, band, t0, t1, cap0, fallback):
+        R, TW, ac, atax, band, t0, t1, cap0, fallback, lots):
     """O..C 시세, LV 마지막 유효가, LU/LD 상·하한가 잠김, EX[t,j] 종가에 정리 신호, XP[t,j] 장중 지정가 매도 가격(0이면 없음)
     cs/cj/cw/cg: t일 종가에 뜬 신호(우선순위순), 비중 배수, 종류
     entry 0=다음 날 지정가(전일 종가×(1+lim)), 1=신호 당일 종가(±slip), 2=다음 날 시가 무조건
@@ -154,11 +154,11 @@ def sim(O, H, L, C, LV, HX, LU, LD, EX, XP, cs, cj, cw, cg, clim, per, slots, or
                 if sl <= 0 or room <= 0:
                     break
                 j = cj[i]
-                dup = False
+                k = 0; low = 1e18                             # 이미 산 종목: 처음 산 값보다 싸졌을 때만, lots 몫까지
                 for p in range(M):
                     if pj[p] == j:
-                        dup = True; break
-                if dup:
+                        k += 1; low = min(low, pp[p]) if psell[p] == 0 else 0.0
+                if k >= lots or (k > 0 and not C[t, j] <= low):
                     continue
                 amt = min(per * cw[i] * e, room)
                 if amt <= 0:

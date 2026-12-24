@@ -8,7 +8,11 @@
 - 모형: 해마다 그 전 자료로 새로 학습한 LightGBM의 평균(models/rebound_*.txt). 시장+종목 두 종류와 종목만 한 종류를, 기본 특징(41개)과
   하루 움직임의 생김새를 더한 특징(54개)으로 각각 만든다. 특징은 모두 신호일 종가까지 아는 값이다
   (모형을 일부러 단순하게 했다. 잎 4~7개짜리가 15~31개짜리보다, 두 특징 묶음의 평균이 하나씩보다 두 반쪽 모두에서 나았다)
-- 매수: 다음 거래일 시가, 하루 4종목·최대 8종목, 종목당 자산의 5%
+- 매수: 다음 거래일 시가, 하루 4종목·최대 6종목, 종목당 자산의 7%
+  (모두 찼을 때의 비중 40% 남짓은 그대로 두고 종목당 몫을 키운 쪽이, 최대 낙폭은 같고 연 수익은 2%p 남짓 높았다)
+- 이미 산 종목이 처음 산 값보다 더 싸졌는데 신호가 다시 뜨면 한 몫 더 산다(두 몫까지). 두 반쪽 모두에서 수익·승률이 함께 나아졌다
+- 사지 않는 종목(risky): 시가총액이 상장폐지 기준에 가까운 종목, 관리종목·투자주의환기종목, 결산·감사보고서 철(2월~4월 중순)의 적자 기업.
+  20년 동안 한 번에 반 넘게 잃은 매매는 거의 모두 3~4월의 작은 적자 기업에서 거래정지·상장폐지로 나왔다. 다른 석 달에 같은 규칙을 걸면 효과가 없다
 - 매도: 2일 RSI가 65를 넘은 다음 날 시가, 늦어도 15거래일 (재난 대비 -35%)
 """
 from __future__ import annotations
@@ -16,8 +20,11 @@ from pathlib import Path
 import numpy as np, pandas as pd
 
 ROOT = Path(__file__).parent
-TH, PER, SLOTS, PER_DAY, HMAX, STOP, RSI_EXIT, LIMIT = .0275, .05, 8, 4, 15, .35, 65, .03
+TH, PER, SLOTS, PER_DAY, HMAX, STOP, RSI_EXIT, LIMIT = .0275, .07, 6, 4, 15, .35, 65, .03
+LOTS = 2                                                                      # 같은 종목은 두 몫까지: 처음 산 값보다 싸졌고 신호가 다시 떴을 때만
 MIN_AMT = 3e9
+CAP_KOSPI, CAP_KOSDAQ = 500e8, 300e8                                          # 상장폐지 시가총액 기준(2027년에 적용될 값)
+AUDIT, AUDIT_CAP = ((2, 1), (4, 15)), 2000e8                                  # 결산·감사보고서 철, 이때 피하는 적자 기업의 크기
 BASE = ["m_k5", "m_br5", "m_br", "m_nr2", "m_vix", "m_vixn", "m_k20", "m_k60", "m_k200", "m_kvol", "m_nq5", "f_d5", "f_r5", "f_d20", "f_d200",
          "f_crsi", "f_rsi2", "f_rsi14", "f_atrp", "f_r120", "f_hi250", "f_lamt", "f_x5", "f_vr", "m_ew5", "m_ew1", "m_ew20", "m_br5_1", "m_wd10",
          "m_br5_m3", "m_disp", "m_k3", "m_kdd", "f_d5v", "f_r5v", "f_d20v", "f_ndn5", "f_x3", "f_lo250", "kq", "up"]
@@ -130,6 +137,19 @@ def score(A: np.ndarray, ms=None) -> np.ndarray:
     return np.mean([m.predict(A[:, c]) for m, c in (ms or models())], axis=0) if len(A) else np.zeros(0)
 
 
+def risky(day, cap, kosdaq, loss=None, admin=None) -> np.ndarray:
+    """사지 않는 종목 표시. cap: 시가총액(원), loss: 적자 여부(모르면 None → 감사철에는 적자로 본다), admin: 관리·투자주의환기 여부."""
+    cap = np.asarray(cap, float)
+    known, c = np.isfinite(cap), np.nan_to_num(cap)
+    bad = c < np.where(np.asarray(kosdaq, float) > 0, CAP_KOSDAQ, CAP_KOSPI) if known.any() else np.zeros(len(cap), bool)
+    if admin is not None:
+        bad = bad | np.asarray(admin, bool)
+    d = pd.Timestamp(day)
+    if known.any() and AUDIT[0] <= (d.month, d.day) <= AUDIT[1]:
+        bad = bad | ((np.ones(len(cap), bool) if loss is None else np.asarray(loss, bool)) & (c < AUDIT_CAP))
+    return bad
+
+
 def reasons(X: dict, t: int, j: int) -> list[str]:
     """화면에 쓰는 이유 [시장이 얼마나 눌렸나(없으면 빈칸), 이 종목이 얼마나 빠졌나]."""
     M, F = X["M"], X["F"]
@@ -157,12 +177,14 @@ def sell_line(C: pd.Series) -> float | None:
     return max(0.0, float(c.iloc[-1] + q * v - u))                           # (u+x)/2 ÷ v/2 > q
 
 
-def today(X: dict, P: dict, names: dict, markets: dict, days: int = 1) -> list[dict]:
-    """최근 days일 각각의 신호 세기와 살 종목."""
+def today(X: dict, P: dict, names: dict, markets: dict, days: int = 1, loss: set | None = None, admin: set | None = None) -> list[dict]:
+    """최근 days일 각각의 신호 세기와 살 종목. loss: 적자 기업 코드(모르면 None), admin: 관리·투자주의환기 종목 코드."""
     C, idx, codes = P["C"], P["C"].index, list(P["C"].columns)
     out = []
     for t in range(len(idx) - days, len(idx)):
         j = np.flatnonzero(X["cand"].values[t])
+        has = lambda S: None if S is None else np.array([codes[k] in S for k in j], bool)
+        j = j[~risky(idx[t], P["cap"].values[t, j], X["kq"][j], has(loss), has(admin))]
         s = score(matrix(X, t, j))
         o = np.argsort(-s)
         rows = []
@@ -172,5 +194,5 @@ def today(X: dict, P: dict, names: dict, markets: dict, days: int = 1) -> list[d
             rows.append({"code": c, "name": names.get(c, c), "mkt": markets.get(c), "close": round(px, 2), "exp": round(float(s[i]) * 100, 1),
                          "why": reasons(X, t, q), "stop": round(px * (1 - STOP)), "w": round(PER * 100, 1), "limit": round(px * (1 + LIMIT))})
         out.append({"date": str(idx[t].date()), "best": round(float(s.max()) * 100, 2) if len(s) else 0.0, "n": int(len(j)), "rows": rows,
-                    "br5": round(float(X["M"]["br5"].values[t]) * 100), "br": round(float(X["M"]["br"].values[t]) * 100), "picks": [r for r in rows if r["exp"] >= TH * 100][:SLOTS]})
+                    "br5": round(float(X["M"]["br5"].values[t]) * 100), "br": round(float(X["M"]["br"].values[t]) * 100), "picks": [r for r in rows if r["exp"] >= TH * 100][:SLOTS + PER_DAY]})
     return out

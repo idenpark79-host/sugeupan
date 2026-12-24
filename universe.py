@@ -55,6 +55,38 @@ def krx():
     return stock
 
 
+def admin_codes(day: str) -> set:
+    """관리종목·투자주의환기종목 코드. 코스닥은 그날 전종목 목록의 소속부(FinanceDataReader가 쓰는 공개 사본, 없으면 거래소에 직접),
+    코스피는 KIND의 관리종목 목록에서 읽는다."""
+    import io
+    import requests
+    out, got = set(), False
+    pick = lambda x, c, d: set(x[c][x[d].astype(str).str.contains("관리|환기")].astype(str))
+    for k in range(5):                                             # 당일 목록이 아직 없으면 며칠 전 것
+        d = pd.Timestamp(day) - pd.Timedelta(days=k)
+        try:
+            r = requests.get(f"https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/refs/heads/master/data/listing/krx/{d:%Y-%m-%d}.csv", timeout=20)
+            if r.status_code == 200:
+                out |= pick(pd.read_csv(io.StringIO(r.text), dtype={"Code": str}), "Code", "Dept")
+                got = True
+                break
+        except Exception:
+            continue
+    if not got:
+        try:
+            krx()
+            from pykrx.website.krx.market.core import 전종목시세
+            out |= pick(전종목시세().fetch(day, "KSQ"), "ISU_SRT_CD", "SECT_TP_NM")
+        except Exception as e:
+            print("    코스닥 소속부 실패", str(e)[:80], flush=True)
+    try:
+        import FinanceDataReader as fdr
+        out |= {str(c).zfill(6) for c in fdr.StockListing("KRX-ADMINISTRATIVE")["Symbol"]}
+    except Exception as e:
+        print("    관리종목 목록(KIND) 실패", str(e)[:80], flush=True)
+    return out
+
+
 def _read_cache(f: Path):
     try:
         df = pd.read_csv(f, index_col=0, parse_dates=True)

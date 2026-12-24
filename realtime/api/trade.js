@@ -9,7 +9,7 @@
 //   WAKE_PASS, ALLOW_ORIGIN               : 실시간 시세 중계와 같은 값
 //   TRADE_MAX_ORDER (기본 1,000,000원)     : 한 번 주문 최대 금액
 //   TRADE_MAX_DAY   (기본 3,000,000원)     : 하루 종목 매수 주문 합계 최대 금액
-//   TRADE_MAX_POS   (기본 8)               : 동시에 들고 있을 최대 종목 수
+//   TRADE_MAX_POS   (기본 6)               : 동시에 들고 있을 최대 몫 수
 //   TRADE_MAX_ETF   (기본 20,000,000원)    : 하루 ETF(한국·미국·금·CD금리) 매수 합계 최대 금액
 const VTS = "https://openapivts.koreainvestment.com:29443";
 const SITE = process.env.SITE_URL || "https://idenpark79-host.github.io/sugeupan";
@@ -17,7 +17,7 @@ const KEY = () => process.env.KIS_MOCK_APP_KEY, SECRET = () => process.env.KIS_M
 const LIM = () => ({
   order: Number(process.env.TRADE_MAX_ORDER || 1000000),
   day: Number(process.env.TRADE_MAX_DAY || 3000000),
-  pos: Number(process.env.TRADE_MAX_POS || 8),
+  pos: Number(process.env.TRADE_MAX_POS || 6),
   etf: Number(process.env.TRADE_MAX_ETF || 20000000),
 });
 let TOKEN = null, EXP = 0, PENDING = null;
@@ -91,6 +91,8 @@ function tickDown(p) {                                               // 유가�
   return Math.floor(p / t) * t;
 }
 
+const lotsOf = (h, net, per) => Math.max(1, Math.round(h.value / (net * (per || 7) / 100 || 1)));       // 가진 종목이 몇 몫인지
+
 async function siteJSON(name) {
   const r = await fetch(`${SITE}/data/${name}?t=${Date.now()}`, { cache: "no-store" });
   if (!r.ok) throw new Error(`사이트 데이터(${name})를 읽지 못했습니다`);
@@ -99,7 +101,7 @@ async function siteJSON(name) {
 
 // 오늘 낼 주문 계획 (사이트의 '다음 거래일 할 일'과 같은 규칙, 수량은 이 계좌의 순자산에 맞춤)
 // ① 보유 종목 중 매도 규칙이 발동한 것 → 전량 시장가 매도
-// ② 오늘 살 종목 중 안 가진 것 → 종목마다 순자산의 5%, 전날 종가 +3%까지의 지정가(시가가 더 낮으면 시가에 체결)
+// ② 오늘 살 종목 → 한 몫(순자산의 7%)씩, 전날 종가 +3%까지의 지정가(시가가 더 낮으면 시가에 체결). 이미 가진 종목은 '한 번 더'로 뜬 것만 두 몫까지
 // ③ 남는 돈은 사이트의 자산 배분대로 한국·미국·금·CD금리 ETF에. 비중이 2%p 넘게 어긋난 것만 옮긴다
 async function plan() {
   const [bal, rec, ex] = await Promise.all([balance(), siteJSON("rec.json"), siteJSON("exits.json").catch(() => ({ by: {} }))]);
@@ -109,9 +111,10 @@ async function plan() {
     side: "sell", code: h.code, name: h.name, qty: h.sellable, type: "market", price: 0,
     reason: `${ex.by[h.code].reason} (${ex.by[h.code].since})`, amount: h.qty * h.price }));
   const net = bal.net || bal.total || bal.cash, stay = bal.hold.filter(h => !isEtf(h.code) && !sells.some(x => x.code === h.code));
-  const slots = Math.max(0, L.pos - stay.length), buys = [];
-  for (const p of (X.picks || []).filter(p => !held.has(p.code)).slice(0, slots)) {
-    const px = tickDown(p.limit || p.close * 1.03), qty = Math.floor(Math.min(L.order, net * (p.w || 5) / 100) / px);
+  const lots = h => lotsOf(h, net, X.per), slots = Math.max(0, L.pos - stay.reduce((s, h) => s + lots(h), 0)), buys = [];
+  const ok = p => !held.has(p.code) || (p.add && lots(held.get(p.code)) < 2 && !sells.some(x => x.code === p.code));
+  for (const p of (X.picks || []).filter(ok).slice(0, slots)) {
+    const px = tickDown(p.limit || p.close * 1.03), qty = Math.floor(Math.min(L.order, net * (p.w || 7) / 100) / px);
     if (qty < 1) continue;
     buys.push({ side: "buy", code: p.code, name: p.name, qty, type: "limit", price: px, amount: qty * px, reason: (p.why || []).at(-1) || "급락 반등" });
   }
@@ -161,13 +164,15 @@ async function place(list, confirm) {
         const amt = qty * price;
         if (amt > L.order) throw new Error(`한 번 주문 한도 ${L.order.toLocaleString()}원 초과`);
         if (dayBuy + amt > L.day) throw new Error(`하루 매수 한도 ${L.day.toLocaleString()}원 초과`);
-        if (!held.has(code) && [...held.keys()].filter(c => !isEtf(c)).length >= L.pos) throw new Error(`최대 보유 종목 수 ${L.pos}개 초과`);
+        const net = bal.net || bal.total || bal.cash, used = [...held.values()].filter(h => !isEtf(h.code)).reduce((s, h) => s + (h.fresh || lotsOf(h, net, rec.sx?.per)), 0);
+        if (held.has(code) && (held.get(code).fresh || !rec.sx.picks.find(p => p.code === code).add || lotsOf(held.get(code), net, rec.sx?.per) >= 2)) throw new Error("이미 가진 종목입니다");
+        if (used >= L.pos) throw new Error(`최대 ${L.pos}몫을 넘습니다`);
       } else throw new Error("매수·매도 구분이 없습니다");
       const sell = o.side === "sell";
       const body = { ...a, PDNO: code, ORD_DVSN: sell ? "01" : "00", ORD_QTY: String(qty), ORD_UNPR: sell ? "0" : String(price),
         EXCG_ID_DVSN_CD: "KRX", SLL_TYPE: sell ? "01" : "", CNDT_PRIC: "" };
       const j = await kis("/uapi/domestic-stock/v1/trading/order-cash", sell ? "VTTC0011U" : "VTTC0012U", { body });
-      if (!sell && !isEtf(code)) { dayBuy += qty * price; held.set(code, { code, sellable: 0 }); }
+      if (!sell && !isEtf(code)) { dayBuy += qty * price; held.set(code, { code, sellable: 0, value: 0, fresh: held.has(code) ? 2 : 1 }); }
       out.push({ code, side: o.side, qty, price, ok: true, no: j.output?.ODNO, time: j.output?.ORD_TMD, msg: j.msg1 });
     } catch (e) {
       out.push({ code, side: o.side, qty, price, ok: false, msg: String(e.message || e) });
