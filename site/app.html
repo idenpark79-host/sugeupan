@@ -1947,16 +1947,20 @@ const HSTAT = r => { const [, , H, , , tg, sp, stt, , ex, path] = r;
 VIEWS.hist = function () {
   const T = S.track?.hist;
   if (!T?.dates?.length) { page(`<div class="ph"><div><h1>추천 이력</h1></div></div><div class="card empty">아직 기록된 추천이 없습니다.</div>`); return; }
-  st.hH ||= 20;
-  const v = page(`<div class="ph"><div><h1>추천 이력</h1><p>날짜별로 추천했던 종목이 그 뒤 실제로 어떻게 움직였는지 보여줍니다. 수익률은 추천일 종가 기준입니다.</p></div>
-      <div class="controls">${seg("hh", [[10, "반등 기법 · 최대 10일"], [20, "20일 보유"], [60, "추세 기법 · 최대 60일"]], st.hH)}</div></div>
-    <section class="card"><div class="card-h"><h2>날짜별 성과</h2><span class="lbl">날짜를 누르면 종목별로 볼 수 있어요</span></div><div class="card-b flush"><div class="scroll" id="hdates"></div></div></section>
+  st.hH ||= 10;
+  const v = page(`<div class="ph"><div><h1>성적</h1></div>
+      <div class="controls">${seg("hh", [[10, "반등"], [20, "20일 보유"], [60, "추세"]], st.hH)}</div></div>
+    <div id="hsum"></div>
+    <section class="card mt"><div class="card-h"><h2>날짜별 성과</h2><span class="lbl">추천일 종가 기준</span></div><div class="card-b flush"><div class="scroll" id="hdates"></div></div></section>
     <section class="card mt" id="hday"></section>`);
   const rowsOf = (d, H) => (T.rows[d] || []).filter(r => r[2] === H);
   const lastPct = r => r[10]?.length ? r[10][Math.min(r[10].length, r[2]) - 1] : null;
   const drawDates = () => {
     const H = +st.hH, D = T.dates.filter(d => rowsOf(d, H).length);
     if (!D.includes(st.hD)) st.hD = D[0];
+    const Z = D.flatMap(d => rowsOf(d, H)).map(r => r[8]).filter(x => x != null), w = Z.filter(x => x > 0).length, av0 = Z.length ? sum(Z) / Z.length : 0, best = [...Z].sort((a, b) => a - b), md = best[best.length >> 1];
+    $("#hsum").innerHTML = Z.length ? `<section class="hero"><div class="k">규칙대로 사고팔았을 때, 비용 차감 후</div><h2>${Z.length}번 매매해 ${w}번 이익을 냈습니다</h2>
+      <div class="do"><div><small>이익 비율</small><b class="num">${Math.round(w / Z.length * 100)}%</b></div><div><small>평균</small><b class="num ${cls(av0)}">${pct(av0, 1)}</b></div><div><small>가운데 값</small><b class="num ${cls(md)}">${pct(md, 1)}</b></div></div></section>` : "";
     $("#hdates").innerHTML = `<table class="tbl"><thead><tr><th class="l">추천일</th><th class="hide-m">종목 수</th><th>평균 수익률</th><th>오른 종목</th><th>코스피</th><th>경과</th></tr></thead><tbody>${D.map(d => {
       const R = rowsOf(d, H), v_ = R.map(lastPct).filter(x => x != null), av = v_.length ? v_.reduce((a, b) => a + b, 0) / v_.length : null;
       const kp = T.kospi?.[d], kd = kp?.length ? kp[Math.min(kp.length, H) - 1] : null, el = Math.max(0, ...R.map(r => r[10]?.length || 0));
@@ -1974,7 +1978,7 @@ VIEWS.hist = function () {
       ${R.map(r => { const lp = lastPct(r); return `<tr data-go="${r[0]}"><td class="l"><b>${esc(r[1])}</b><div class="lbl">${r[3]}위</div></td><td class="num hide-m">${n(r[4])}</td><td class="num hide-m">${r[13] != null ? n(r[4] * (1 + (lp ?? 0) / 100)) : ""}</td>
         <td class="num ${cls(lp)}"><b>${lp == null ? "" : pct(lp, 1)}</b></td><td class="num up">${r[11] == null ? "" : pct(r[11], 1)}</td><td class="num down">${r[12] == null ? "" : pct(r[12], 1)}</td>
         <td class="num hide-m ${cls(r[8])}">${r[8] == null ? "" : pct(r[8], 1)}</td><td class="l">${HSTAT(r)}</td></tr>`; }).join("")}</tbody></table></div>
-      <p class="note" style="padding:10px 16px 14px">추천가 대비는 추천일 종가에서 보유 기간 끝(진행 중이면 오늘)까지의 변화입니다. 규칙대로 매매는 다음 날 시가에 사서 목표가·손절가·기간 만료 중 먼저 오는 때 판 결과(거래비용 0.25% 차감)입니다.</p></div>`;
+      </div>`;
     bindGo($("#hday"));
   };
   onSeg(v, "hh", x => { st.hH = +x; drawDates(); });

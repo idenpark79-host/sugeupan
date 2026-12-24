@@ -15,12 +15,8 @@ NEW = {  # 키: (이름, 청산 규칙, 묶음)
 def indicators(P, X):
     C, O, H, L, V = (P[k] for k in "COHLV")
     ma = {n: C.rolling(n, min_periods=n).mean() for n in (50, 150)}
-    chg = np.sign(C.diff()).fillna(0).values
-    st = np.zeros(C.shape)
-    for t in range(1, len(st)):
-        st[t] = np.where(chg[t] == 0, 0, np.where(np.sign(st[t - 1]) == chg[t], st[t - 1] + chg[t], chg[t]))
     r1 = C.pct_change(fill_method=None)
-    crsi = (SX._rsi(C, 3) + SX._rsi(pd.DataFrame(st, C.index, C.columns), 2) + r1.rolling(100, min_periods=80).rank(pct=True) * 100) / 3
+    crsi = X["crsi"] if "crsi" in X else SX._crsi(C)
     sd = C.rolling(20, min_periods=20).std(ddof=0)
     m20 = X["ma"][20]
     pctb = (C - (m20 - 2 * sd)) / (4 * sd).replace(0, np.nan)

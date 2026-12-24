@@ -29,7 +29,7 @@ BUY_C, SELL_C, ETF_C = .0005, .0025, .0005
 HOLD = ("2007-01-01", "2016-12-31")          # 봉인 구간
 DESIGN = ("2017-01-01", "2026-12-31")        # 규칙 고르는 구간
 G = ("on", "mid", "off")
-REV = {"dip", "rsi2", "rsi30"}
+REV = {"dip", "rsi2", "rsi30", "crsi"}
 MOM = {"high52", "rs", "darvas", "stage2"}
 PAT = {"gap", "flag", "tri", "saucer", "pipe"}
 FAM = {"all": lambda k: True, "rev": lambda k: k in REV or k == "pull", "trend": lambda k: k in MOM or k in PAT,

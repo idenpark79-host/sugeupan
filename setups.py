@@ -53,6 +53,9 @@ SETUPS = {
                "desc": "30주선(150일선) 아래에 오래 머물던 종목이 평평해진 30주선 위로 거래량 2배와 함께 60일 고점을 넘을 때 (Stan Weinstein). 20일선이 깨질 때까지 보유"},
     "rsi30": {"name": "상승 추세 속 RSI 30 회복", "rule": "mr5",
               "desc": "200일선 위 종목의 14일 RSI가 30 아래로 빠졌다가 다시 30 위로 올라올 때. 5일선 회복 시 매도"},
+    # ── Connors & Alvarez: 저서 14개 기법의 20년 검증(당시 시가총액 기준)에서 유일하게 운용 성적까지 개선한 기법
+    "crsi": {"name": "단기 급락 반등", "rule": "mr5",
+             "desc": "200일선 위 종목의 코너스 RSI가 10 아래로 떨어졌을 때 사서 5일선 회복 시 판다"},
 }
 
 
@@ -78,6 +81,16 @@ def _rsi(C, n):
     up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
     dn = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
     return 100 - 100 / (1 + up / dn.replace(0, np.nan))
+
+
+def _crsi(C):
+    """코너스 RSI: 3일 RSI, 연속 상승·하락 일수의 2일 RSI, 하루 등락률의 최근 100일 백분위를 평균한 값."""
+    chg = np.sign(C.diff()).fillna(0).values
+    st = np.zeros(C.shape)
+    for t in range(1, len(st)):
+        st[t] = np.where(chg[t] == 0, 0, np.where(np.sign(st[t - 1]) == chg[t], st[t - 1] + chg[t], chg[t]))
+    pr = C.pct_change(fill_method=None).rolling(100, min_periods=80).rank(pct=True) * 100
+    return (_rsi(C, 3) + _rsi(pd.DataFrame(st, C.index, C.columns), 2) + pr) / 3
 
 
 def _signals(P):
@@ -137,6 +150,8 @@ def _signals(P):
     S["saucer"] = liq & (bot <= rim * .75) & (ma[20] > ma[20].shift(10)) & (C > rim) & ~(C.shift(1) > rim.shift(1)) & (V >= vol20 * 1.5)
     rsi14 = _rsi(C, 14)
     S["rsi30"] = liq & (C > ma[200]) & (rsi14 > 30) & (rsi14.shift(1) <= 30)
+    crsi = _crsi(C)
+    S["crsi"] = liq & (C > ma[200]) & (crsi < 10)
     rng = np.random.default_rng(7)
     S["_base"] = liq & pd.DataFrame(rng.random(C.shape) < 0.10, index=idx, columns=C.columns)   # 비교 기준: 거래 가능한 종목·날의 10% 표본
     # 시장 국면 (시가총액 가중 지수)
@@ -151,7 +166,7 @@ def _signals(P):
     q = (dis <= .85).astype(int) + (V < vol20).astype(int)
     if "fr" in P:
         q = q + (P["fr"] > 0).astype(int)
-    return {"S": S, "rsr": rsr, "q": q, "hiF": hiF, "rsi14": rsi14, "rim": rim, "fr": P.get("fr"), "vol20": vol20, "ma": ma, "atr": atr, "amt20": amt20, "dis": dis, "rsi2": rsi2, "regime": regime,
+    return {"S": S, "rsr": rsr, "q": q, "hiF": hiF, "rsi14": rsi14, "crsi": crsi, "rim": rim, "fr": P.get("fr"), "vol20": vol20, "ma": ma, "atr": atr, "amt20": amt20, "dis": dis, "rsi2": rsi2, "regime": regime,
             "kb_open": kb_open, "hi250p": hi250p}
 
 
@@ -292,11 +307,12 @@ def _stat(r, dy):
 # · 기법: 반등형(낙폭과대·2일 RSI·RSI 30 회복·기준봉 눌림목)만. 돌파·패턴형은 20년 평균이 무작위보다 못했음
 # · 종목: 유가증권시장(코스피)만. 코스닥을 넣으면 최대 낙폭이 두 배로 커졌음
 # · 반등형은 가격 손절을 좁게 두지 않음(5일선 회복·최대 15거래일로 정리, 재난 대비 -35%만)
-# · 종목당 순자산 7%, 최대 5종목, 매수는 전날 종가 +1% 지정가
+# · 2026-12-24 당시 시가총액 기준으로 바로잡아 재검증: 코너스 RSI 추가 + 종목당 5% → 연 8.6%, 최대 낙폭 -18.0% (이전 설정은 8.2%, -26.7%)
+# · 종목당 순자산 5%, 최대 5종목, 매수는 전날 종가 +1% 지정가
 # · 지수 ETF: 코스피 60일 +5% 넘게 오르고, 20일선 위 종목이 절반 이상이며, 코스피가 200일선 위일 때만 남는 현금을 담음
 # · 그 밖의 남는 현금은 CD금리 ETF에 둠 (20년 낙폭 한도 -20% 안에서 수익이 가장 컸던 설정, tools/sim_grid2.py)
-POLICY = {"families": {"dip", "rsi2", "rsi30", "pull"}, "rev_keys": {"dip", "rsi2", "rsi30"}, "kospi_only": True,
-          "rev_stop": .35, "hmax_rev": 15, "per": .07, "risk": None, "slots": 5, "limit": .01, "etf": "069500", "etf_name": "KODEX 200",
+POLICY = {"families": {"dip", "rsi2", "rsi30", "crsi", "pull"}, "rev_keys": {"dip", "rsi2", "rsi30", "crsi"}, "kospi_only": True,
+          "rev_stop": .35, "hmax_rev": 15, "per": .05, "risk": None, "slots": 5, "limit": .01, "etf": "069500", "etf_name": "KODEX 200",
           "cash_etf": "357870", "cash_etf_name": "TIGER CD금리투자KIS(합성)"}
 REV_EXIT = "종가가 5일선 위로 올라오면 다음 날 시가 매도 · 최대 15거래일"
 
@@ -407,13 +423,15 @@ def build(prices: dict, caps: dict, names: dict, flows: dict | None = None, ops:
             if key == "dip":
                 why.append(f"20일선 대비 {(X['dis'].iloc[-1, j] - 1) * 100:.1f}% (이격도 {X['dis'].iloc[-1, j] * 100:.0f}%)")
                 if X["dis"].iloc[-1, j] <= .85:
-                    why.append("이격도 85% 이하 — 과거 이 깊이에서 반등 성적이 더 좋았음")
+                    why.append("이격도 85% 이하의 깊은 낙폭")
                 if X["fr"] is not None and X["fr"].iloc[-1, j] > 0:
                     why.append("급락 중에도 오늘 외국인 순매수")
                 if P["V"].iloc[-1, j] < X["vol20"].iloc[-1, j]:
                     why.append("거래량이 20일 평균보다 줄어 투매가 잦아드는 모습")
             elif key == "rsi2":
-                why.append(f"2일 RSI {X['rsi2'].iloc[-1, j]:.0f} · 200일선 위")
+                why.append(f"상승 추세 속 과매도 · 2일 RSI {X['rsi2'].iloc[-1, j]:.0f}")
+            elif key == "crsi":
+                why.append(f"상승 추세 속 단기 급락 · 코너스 RSI {X['crsi'].iloc[-1, j]:.0f}")
             elif key == "pull":
                 why.append(f"기준봉 시가 {X['kb_open'].iloc[-1, j]:,.0f}원 위에서 눌림")
             elif key == "flag":

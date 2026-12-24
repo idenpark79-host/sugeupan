@@ -101,7 +101,7 @@ async function siteJSON(name) {
 
 // 오늘 낼 주문 계획 (20년 재연으로 고른 규칙)
 // ① 보유 종목 중 매도 규칙이 발동한 것 → 전량 시장가 매도
-// ② 오늘 추천 중 안 가진 종목 → 종목마다 정한 비중(순자산 7% 이내, 손절 거리 기준 위험 0.6%)으로 전날 종가 +1% 지정가 매수
+// ② 오늘 추천 중 안 가진 종목 → 종목마다 정한 비중(순자산 5% 이내, 손절 거리 기준 위험 0.6%)으로 전날 종가 +1% 지정가 매수
 // ③ 지수 ETF: 사이트가 '담을 때'로 표시하면 남는 현금으로 KODEX 200 매수, 아니면 보유분 전량 매도
 // ④ 그래도 남는 현금은 CD금리 ETF에 보관, 매수 대금이 모자라면 CD금리 ETF를 먼저 팔아 마련
 async function plan() {
@@ -117,7 +117,7 @@ async function plan() {
   const stockHold = bal.hold.filter(h => !notStock(h.code)).length;
   const slots = Math.max(0, L.pos - (stockHold - sells.length));
   const net = bal.net || bal.total || bal.cash;
-  const per = Math.min(L.order, Math.floor(net * 0.07));
+  const per = Math.min(L.order, Math.floor(net * 0.05));
   const buys = [];
   for (const p of picks.slice(0, slots)) {
     const px = tickDown(p.close * 1.01);                             // 전날 종가 +1%까지만 (크게 뜬 갭은 추격하지 않음)
