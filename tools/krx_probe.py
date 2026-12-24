@@ -29,13 +29,13 @@ for mk in ("KOSPI", "KOSDAQ"):
             except Exception as e:
                 log(nm, mk, day, "실패", repr(e)[:100])
 # 2) 종목별 (직접 요청해서 실패할 때 무엇이 오는지 본다)
+from pykrx.website.krx.market.ticker import get_stock_ticker_isin
 isin = {}
-from pykrx.website.krx.market.ticker import StockTicker
-try:
-    tk = StockTicker()
-    isin = {c: tk.get_isin(c) if hasattr(tk, "get_isin") else None for c in codes[:400]}
-except Exception as e:
-    log("isin 실패", repr(e)[:200])
+for c in codes[:260]:
+    try:
+        isin[c] = get_stock_ticker_isin(c)
+    except Exception as e:
+        log("isin 실패", c, repr(e)[:80])
 log("isin", list(isin.items())[:3])
 S = requests.Session()
 H = {"User-Agent": "Mozilla/5.0", "Referer": "https://data.krx.co.kr/contents/MDC/MDI/outerLoader/index.cmd", "X-Requested-With": "XMLHttpRequest"}
