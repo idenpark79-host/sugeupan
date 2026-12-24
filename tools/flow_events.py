@@ -48,7 +48,7 @@ def one(x):
 
 
 D = D[::-1]
-if os.environ.get("TEST"):
+if "test" in sys.argv:
     D = D[::max(1, len(D) // 12)]
 t1 = time.time(); print(one(D[0]), "첫 날 걸린 시간", round(time.time() - t1, 1)); print(pd.read_pickle(C / f"{D[0][1]}.pkl").describe().round(0).to_string())
 print(one(D[-1]), D[-1]); print(pd.read_pickle(C / f"{D[-1][1]}.pkl").describe().round(0).to_string())
