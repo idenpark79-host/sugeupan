@@ -2,10 +2,10 @@
 import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import site_build as sb, setups as SX
-src = sb.Source(False); lst = src.listing()
+import FinanceDataReader as fdr, universe, setups as SX
+lst = fdr.StockListing('KRX')
 u = lst[(lst.Marcap >= 1e11) & lst.Code.str.endswith("0") & ~lst.Name.str.contains("스팩|리츠")]
-pr = src.scan_prices(list(u.Code), 10)
+pr = universe.fetch_all(list(u.Code), 10, False)
 caps, mk, nm = (dict(zip(lst.Code, lst[c])) for c in ("Marcap", "Market", "Name"))
 P = SX._panel(pr, caps, None); X = SX._signals(P)
 print("점검 시장값", lst.Market.value_counts().to_dict(), "마지막 날", P["idx"][-1], flush=True)

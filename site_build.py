@@ -109,7 +109,15 @@ class Source:
     def __init__(self, demo: bool):
         self.demo = demo
         if not demo:
-            from pykrx import stock
+            for wait in (0, 120, 300, 600):                    # 거래소 로그인이 잠시 막히면 쉬었다가 다시
+                time.sleep(wait)
+                try:
+                    from pykrx import stock
+                    break
+                except Exception as e:
+                    log("거래소 접속 실패, 다시 시도", str(e)[:80])
+            else:
+                raise RuntimeError("거래소에 접속하지 못했습니다")
             self.k = stock
             self.day = stock.get_nearest_business_day_in_a_week()
 
