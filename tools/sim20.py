@@ -133,27 +133,27 @@ if not DEMO:                                             # 월말 실제 시가�
     _ix = P["C"].index
     _me = [t for t in range(len(_ix) - 1) if _ix[t].month != _ix[t + 1].month]
 
-    def _capm(t):
-        f = CPD / f"{_ix[t]:%Y%m%d}.pkl"
-        if f.exists():
-            return t, pd.read_pickle(f)
-        for a in range(3):
-            try:
-                d_ = src.k.get_market_cap(f"{_ix[t]:%Y%m%d}", market="ALL")["시가총액"]
-                if len(d_) > 1000 and d_.sum() > 0:
-                    d_.to_pickle(f)
-                    return t, d_
-            except Exception as e:
-                log("시총 실패", _ix[t].date(), str(e)[:80]); time.sleep(4)
-        return t, None
-
     rat = pd.DataFrame(np.nan, index=_ix, columns=P["C"].columns)
-    _okm = 0
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        for t, d_ in ex.map(_capm, _me):
-            if d_ is not None:
-                _okm += 1
-                rat.iloc[t] = (d_.reindex(P["C"].columns).astype(float) / P["C"].ffill().iloc[t]).values
+    _okm, _fail = 0, 0
+    for t in _me:                                        # KRX에 무리가 가지 않게 한 건씩 천천히. 연속 실패하면 쉬었다가 다시 로그인
+        f = CPD / f"{_ix[t]:%Y%m%d}.pkl"
+        d_ = pd.read_pickle(f) if f.exists() else None
+        while d_ is None and _fail < 4:
+            try:
+                time.sleep(2)
+                d_ = src.k.get_market_cap(f"{_ix[t]:%Y%m%d}", market="ALL")["시가총액"]
+                if len(d_) < 1000 or not d_.sum() > 0:
+                    raise ValueError("빈 자료")
+                d_.to_pickle(f)
+            except Exception as e:
+                d_, _fail = None, _fail + 1
+                log("시총 실패", _fail, _ix[t].date(), str(e)[:60])
+                time.sleep(90)
+                from pykrx.website.comm.auth import build_krx_session, set_auth_session
+                set_auth_session(build_krx_session(os.environ.get("KRX_ID"), os.environ.get("KRX_PW")))
+        if d_ is not None:
+            _okm += 1
+            rat.iloc[t] = (d_.reindex(P["C"].columns).astype(float) / P["C"].ffill().iloc[t]).values
     log("월말 시가총액", _okm, "/", len(_me))
     assert _okm > len(_me) * .9
     P["capT"] = P["C"] * rat.ffill()
