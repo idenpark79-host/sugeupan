@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np, pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import universe, shorts
-from pykrx import stock
+stock = universe.krx()
 Path("research").mkdir(exist_ok=True)
 t0 = time.time()
 log = lambda *a: print(f"[{time.time() - t0:6.1f}s]", *a, flush=True)
@@ -32,9 +32,6 @@ log("새 종목 60개 1년치", len(G), {str(k.date()): int(v) for k, v in pd.Se
 H = shorts.fetch(sc, px, False, log=log)
 log("공매도 끝", len(H), {str(k.date()): int(v) for k, v in pd.Series([f.index.max() for f in H.values()]).value_counts().items()})
 for c in sc[:3]:
-    d = stock.get_shorting_status_by_date("20261214", "20261224", c)
-    d.index = pd.to_datetime(d.index)
-    d = d[["거래량", "잔고수량"]].astype(float).rename(columns={"거래량": "sv", "잔고수량": "bal"})
-    a = H[c].reindex(d.index)
-    print(c, pd.concat([a, d], axis=1).to_string())
+    print(c, H[c].tail(6).to_string())
+log("기다린 시간", universe._WAITED)
 json.dump({"ok": True}, open("research/flowcheck.json", "w"))

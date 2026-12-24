@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from pathlib import Path
 import hashlib
+import threading
 import time
 
 import numpy as np
@@ -22,6 +23,36 @@ def fresh_day() -> pd.Timestamp:
     while d.weekday() >= 5:
         d -= pd.Timedelta(days=1)
     return d
+
+
+_LOCK, _WAITED = threading.Lock(), [0.0]
+
+
+def krx():
+    """pykrx. 거래소가 몇 분씩 막혀 오류 화면만 줄 때가 잦아서(2026-12-21부터), 쉬었다가 다시 묻게 고쳐 쓴다.
+    한 번 실행에서 기다리는 시간은 모두 합쳐 20분까지."""
+    from pykrx import stock
+    from pykrx.website.comm import webio
+    if not getattr(webio.Post, "patient", False):
+        org = webio.Post.read
+
+        def read(self, **p):
+            for w in (0, 5, 15, 40, 90, 150):
+                if w:
+                    with _LOCK:                                    # 여러 줄이 함께 막히면 차례로 쉰다
+                        if _WAITED[0] + w > 1200:
+                            break
+                        _WAITED[0] += w
+                        time.sleep(w)
+                r = org(self, **p)
+                try:
+                    r.json()
+                    return r
+                except ValueError:
+                    pass
+            return r
+        webio.Post.read, webio.Post.patient = read, True
+    return stock
 
 
 def _read_cache(f: Path):
@@ -76,8 +107,8 @@ def get_universe(min_marcap: float, markets: list[str], demo: bool = False) -> p
 
 
 def krx_listing(day: str | None = None) -> pd.DataFrame:
-    """pykrx(KRX 로그인)로 코스피·코스닥 전 종목 당일 시세·시총 조회."""
-    from pykrx import stock
+    """pykrx로 코스피·코스닥 전 종목 당일 시세·시총 조회."""
+    stock = krx()
     day = day or stock.get_nearest_business_day_in_a_week()
     rows = []
     for mk in ("KOSPI", "KOSDAQ"):
@@ -189,7 +220,7 @@ def _fetch_flow_one(code: str, years: int, demo: bool, index=None) -> pd.DataFra
     prev = _read_cache(f) if f.exists() else None
     if prev is not None and prev.index.max() >= fresh_day():
         return prev
-    from pykrx import stock
+    stock = krx()
     end = pd.Timestamp.today()
     start = end - pd.DateOffset(days=int(years * 365) + 10)
     first = max(start, index.min()) if index is not None and len(index) else start      # 상장한 지 10년이 안 된 종목은 상장일부터면 충분
@@ -220,7 +251,7 @@ def _fetch_flow_one(code: str, years: int, demo: bool, index=None) -> pd.DataFra
 FLOW_INV = INST_PARTS + ["기타법인", "개인", "외국인", "기타외국인"]
 
 
-def _ask(fn, *a, tries: int = 4) -> pd.DataFrame:
+def _ask(fn, *a, tries: int = 2) -> pd.DataFrame:
     """거래소 조회 한 번. 비어 있으면 쉬었다가 다시 묻고, 끝내 비면 빈 표."""
     for k in range(tries):
         try:
@@ -244,10 +275,9 @@ def flow_day(day):
     f = CACHE / "byday" / f"flow_{pd.Timestamp(day):%Y%m%d}.pkl"
     if f.exists():
         return pd.read_pickle(f), True
-    from pykrx import stock
-    s, out = f"{pd.Timestamp(day):%Y%m%d}", {}
+    stock, s, out = krx(), f"{pd.Timestamp(day):%Y%m%d}", {}
     for inv in FLOW_INV:
-        d = _ask(stock.get_market_net_purchases_of_equities_by_ticker, s, s, "ALL", inv, tries=4 if inv in ("개인", "외국인", "금융투자") else 2)
+        d = _ask(stock.get_market_net_purchases_of_equities_by_ticker, s, s, "ALL", inv)
         if len(d):
             out[inv] = d["순매수거래대금"].astype(float)
         elif inv in ("개인", "외국인", "금융투자"):

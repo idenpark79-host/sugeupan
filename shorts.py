@@ -26,7 +26,7 @@ def _fetch_one(code: str) -> pd.DataFrame:
     prev = _read_cache(f) if f.exists() else None
     if prev is not None and prev.index.max() >= fresh_day() - pd.Timedelta(days=4):     # 잔고는 2영업일 늦게 공시
         return prev
-    from pykrx.stock import get_shorting_status_by_date
+    get_shorting_status_by_date = __import__("universe").krx().get_shorting_status_by_date
     end, a, parts = pd.Timestamp.today(), START, []
     if prev is not None and prev.index.min() <= START + pd.Timedelta(days=30):
         a, parts = prev.index.max() - pd.Timedelta(days=10), [prev]
@@ -53,12 +53,12 @@ def _fetch_one(code: str) -> pd.DataFrame:
 def _short_day(day):
     """(종목 × 공매도 거래량·잔고 수량, 확정). 잔고는 2영업일 늦게 나오므로 아직 없으면 None."""
     import universe
-    from pykrx import stock
+    stock = universe.krx()
     f, s, out = CACHE / "byday" / f"short_{pd.Timestamp(day):%Y%m%d}.pkl", f"{pd.Timestamp(day):%Y%m%d}", []
     if f.exists():
         return pd.read_pickle(f), True
     for mk in ("KOSPI", "KOSDAQ"):
-        b = universe._ask(stock.get_shorting_balance_by_ticker, s, mk, tries=1 if (pd.Timestamp.today() - pd.Timestamp(day)).days <= 5 else 3)
+        b = universe._ask(stock.get_shorting_balance_by_ticker, s, mk, tries=1 if (pd.Timestamp.today() - pd.Timestamp(day)).days <= 5 else 2)
         v = universe._ask(stock.get_shorting_volume_by_ticker, s, mk) if len(b) else b
         if not len(b) or not len(v):
             return None

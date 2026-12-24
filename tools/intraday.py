@@ -42,8 +42,8 @@ def gate():
 
 def snapshot():
     """전 종목 현재가 한 번. 오늘 시세가 없으면(휴장일·개장 직후) None."""
-    from pykrx import stock
     import universe
+    stock = universe.krx()
     now = datetime.now(KST)
     day = now.strftime("%Y%m%d")
     u = universe.krx_listing(day)
