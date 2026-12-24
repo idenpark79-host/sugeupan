@@ -298,22 +298,20 @@ def extend(prefix: str, prices: dict, day_fn, full, back: int = 15) -> tuple[dic
     cal = [d for d in sorted(set().union(*[d.index[-back:] for d in list(prices.values())[:80]]))[-back:] if d <= fresh_day()]
     old = {c: _read_cache(CACHE / f"{prefix}_{c}.csv") for c in prices}
     ok = {c: v for c, v in old.items() if v is not None and cal and v.index.max() >= cal[0] and full(c, v)}
-    days = {}
-    for d in cal:
-        if any(v.index.max() < d for v in ok.values()):
-            days[d] = day_fn(d)
-            if days[d] is None:                                    # 중간이 비지 않게, 못 받은 날부터는 다음에 이어 받는다
-                del days[d]
-                break
+    days, low = {}, min((v.index.max() for v in ok.values()), default=None)
+    for d in cal if ok else []:                                    # 최근 날짜는 통째로 다시 덮는다(장 직후에 받은 잠정치를 확정치로)
+        r = day_fn(d)
+        if r is not None:
+            days[d] = r
+        elif d > low:                                              # 중간이 비지 않게, 새로 붙일 날을 못 받으면 거기서 멈춘다
+            break
     out = {}
     for c, v in ok.items():
-        L = [d for d in days if d > v.index.max()]
+        L = [d for d in days if d >= v.index.min()]
         if L:
             add = pd.DataFrame([days[d][0].loc[c] if c in days[d][0].index else pd.Series(0.0, days[d][0].columns) for d in L], index=pd.DatetimeIndex(L)).reindex(columns=v.columns).fillna(0.0)
-            fin = [d for d in L if days[d][1]]
-            if fin:
-                pd.concat([v, add.loc[fin]]).to_csv(CACHE / f"{prefix}_{c}.csv")
-            v = pd.concat([v, add])
+            v = pd.concat([v[~v.index.isin(add.index)], add]).sort_index()
+            v[~v.index.isin([d for d in L if not days[d][1]])].to_csv(CACHE / f"{prefix}_{c}.csv")
         out[c] = v
     print(f"    {prefix} 이어받기: 거래일 {len(days)}일 · {len(out)}종목, 처음부터 {len(prices) - len(out)}종목", flush=True)
     return out, [c for c in prices if c not in out]
