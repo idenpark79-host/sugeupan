@@ -1,7 +1,7 @@
 """장중 시세 — 한국거래소 전 종목 현재가(20분 지연)를 10분마다 live 브랜치의 quick.json 으로 올린다('Wake 장중 시세' 워크플로).
 
 GitHub 예약 실행은 몇 시간씩 늦게 시작되고 대부분 건너뛰어져서(2026년 11월부터 하루 3번꼴), 새벽부터 여러 번 걸어 두고 먼저 시작한 하나가
-장이 끝날 때까지 맡는다. gate: 장 시작까지 기다릴지 끝낼지 / loop HH:MM: 그 시각까지 10분마다 올리기 / once: 한 번만
+장이 끝날 때까지 맡는다. gate: 장 시작까지 기다릴지 끝낼지 / loop HH:MM: 그 시각까지 10분마다 올리기 / once [YYYYMMDD]: 한 번만
 """
 import json, os, subprocess, sys, time, urllib.request
 from datetime import datetime, timedelta, timezone
@@ -40,11 +40,11 @@ def gate():
     done(True, "장 시작")
 
 
-def snapshot():
-    """전 종목 현재가 한 번. 오늘 시세가 없으면(휴장일·개장 직후) None."""
+def snapshot(day=None):
+    """전 종목 현재가 한 번. 오늘 시세가 없으면(휴장일·개장 직후) None. day(YYYYMMDD)를 주면 그날 종가(시험용)."""
     import universe
     stock = universe.krx()
-    now = datetime.now(KST)
+    now = datetime.now(KST) if day is None else datetime.strptime(day, "%Y%m%d").replace(hour=15, minute=50, tzinfo=KST)
     day = now.strftime("%Y%m%d")
     u = universe.krx_listing(day)
     if u.empty or u.Close.fillna(0).sum() == 0 or u.Volume.fillna(0).sum() == 0:
@@ -104,7 +104,7 @@ if __name__ == "__main__":
     elif a[0] == "loop":
         loop(*map(int, a[1].split(":")))
     else:
-        q = snapshot()
+        q = snapshot(a[1] if len(a) > 1 else None)
         if q:
             push(q)
         print(q["t"] if q else "오늘 시세 없음")
