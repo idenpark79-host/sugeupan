@@ -29,7 +29,8 @@ def _features(P, X):
     lr = np.log(C).diff()
     vol = {n: lr.rolling(n, min_periods=int(n * .7)).std() for n in (5, 20, 60)}
     park = np.sqrt((np.log(H / L) ** 2).rolling(20, min_periods=14).mean() / (4 * np.log(2)))
-    w = np.nan_to_num(P["cap"])
+    capT = P["capT"]
+    w = np.nan_to_num(capT.shift(1).values)
     ir = (lr.fillna(0) * w).sum(axis=1) / (C.notna() * w).sum(axis=1).replace(0, np.nan)
     rep = lambda s: pd.DataFrame(np.repeat(s.values[:, None], nc, 1), index=idx, columns=C.columns)
     ma = X["ma"]
@@ -41,7 +42,7 @@ def _features(P, X):
         "hi52": C / H.rolling(250, min_periods=200).max() - 1, "lo52": C / L.rolling(250, min_periods=200).min() - 1,
         "rsi14": SX._rsi(C, 14), "vr": V / V.rolling(20, min_periods=15).mean(),
         "mr20": rep(np.exp(ir.rolling(20).sum()) - 1), "mr60": rep(np.exp(ir.rolling(60).sum()) - 1),
-        "lcap": pd.DataFrame(np.repeat(np.log(np.maximum(P["cap"], 1))[None, :], nd, 0), index=idx, columns=C.columns),
+        "lcap": np.log(capT.clip(lower=1)),
         "amt": np.log(X["amt20"].clip(lower=1e6)),
     }
     return F, vol[20]

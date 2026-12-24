@@ -66,6 +66,7 @@ def _panel(prices: dict, caps: dict, flows: dict | None):
     H = H.where(H > 0).fillna(C); L = L.where(L > 0).fillna(C)
     cap = np.array([caps.get(c, 0) or 0 for c in codes], float)
     P = {"codes": codes, "idx": idx, "C": C, "O": O, "H": H, "L": L, "V": V, "cap": cap}
+    P["capT"] = C * (cap / C.ffill().iloc[-1].values)          # 그날의 시가총액(지금 상장주식수 × 그날 수정주가). 현재 시총으로 과거를 고르면 미래를 보는 셈
     if flows:
         P["fr"] = pd.DataFrame({c: flows[c]["외국인"] for c in flows if "외국인" in flows[c]}).reindex(idx).reindex(columns=codes)
         P["ins"] = pd.DataFrame({c: flows[c]["기관합계"] for c in flows if "기관합계" in flows[c]}).reindex(idx).reindex(columns=codes)
@@ -82,7 +83,10 @@ def _rsi(C, n):
 def _signals(P):
     C, O, H, L, V, cap = P["C"], P["O"], P["H"], P["L"], P["V"], P["cap"]
     idx = C.index
-    BIG = np.broadcast_to(cap >= 1e12, C.shape)
+    capT = P["capT"].values
+    BIG = np.nan_to_num(capT) >= 1e12
+    wT = np.nan_to_num(np.vstack([np.zeros((1, C.shape[1])), capT[:-1]]))      # 지수 가중치는 전날 시가총액
+    _den = lambda w: (C.notna() * w).sum(axis=1).replace(0, np.nan)
     ma = {n: C.rolling(n, min_periods=n).mean() for n in (5, 10, 20, 60, 200)}
     amt = C * V
     amt20 = amt.rolling(20, min_periods=15).mean()
@@ -118,8 +122,7 @@ def _signals(P):
     base20 = (H.rolling(20).max().shift(1) / L.rolling(20).min().shift(1) - 1) <= .15
     S["gap"] = liq & base20 & (O > H.shift(1) * 1.01) & (L > H.shift(1)) & (C > H.rolling(20).max().shift(1)) & (V >= vol20 * 2)
     S["tri"] = liq & _asc_triangle(H, L, C, V, vol20, liq)
-    w_ = np.nan_to_num(cap)
-    r_ = (ret1.fillna(0) * w_).sum(axis=1) / (C.notna() * w_).sum(axis=1).replace(0, np.nan)
+    r_ = (ret1.fillna(0) * wT).sum(axis=1) / _den(wT)
     rs = C.div((1 + r_.fillna(0)).cumprod(), axis=0)
     S["rs"] = liq & (rs >= rs.rolling(60, min_periods=50).max().shift(1)) & (C < C.rolling(60).max().shift(1) * .97) & (C > ma[60])
     hi52_ = H.rolling(250, min_periods=200).max()
@@ -137,8 +140,7 @@ def _signals(P):
     rng = np.random.default_rng(7)
     S["_base"] = liq & pd.DataFrame(rng.random(C.shape) < 0.10, index=idx, columns=C.columns)   # 비교 기준: 거래 가능한 종목·날의 10% 표본
     # 시장 국면 (시가총액 가중 지수)
-    w = np.nan_to_num(cap)
-    r = (ret1.fillna(0) * w).sum(axis=1) / (C.notna() * w).sum(axis=1).replace(0, np.nan)
+    r = (ret1.fillna(0) * wT).sum(axis=1) / _den(wT)
     kos = (1 + r.fillna(0)).cumprod()
     k20, k60 = kos.rolling(20).mean(), kos.rolling(60).mean()
     breadth = (C > ma[20]).sum(axis=1) / C.notna().sum(axis=1)

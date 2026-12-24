@@ -47,7 +47,8 @@ ERAS = [("2007-01", "2007-10", "상승", "중국 고성장·조선·철강 호�
 # ── 1. 시세: 지금 상장 + 상장폐지 ──────────────────────────────
 src = sb.Source(DEMO)
 lst = src.listing()
-u = lst[(lst.Marcap >= 1e11) & lst.Code.str.endswith("0") & ~lst.Name.str.contains("스팩|리츠")].sort_values("Marcap", ascending=False)
+MINCAP = float(os.environ.get("MINCAP", 0))              # 지금 시총으로 거르면 살아남은 종목만 보게 되므로 0
+u = lst[(lst.Marcap >= MINCAP) & lst.Code.str.endswith("0") & ~lst.Name.str.contains("스팩|리츠")].sort_values("Marcap", ascending=False)
 codes = list(u.Code)[:300] if DEMO else list(u.Code)
 names = dict(zip(lst.Code, lst.Name))
 universe.CACHE = ROOT / "cache20"
@@ -127,6 +128,35 @@ pr = {c: d[["Open", "High", "Low", "Close", "Volume"]] for c, d in pr.items() if
 pr = {c: d for c, d in pr.items() if (d.Close * d.Volume).rolling(20).mean().max() >= 3e9}     # 한 번도 거래대금 기준을 못 넘은 종목은 제외(메모리)
 log("패널 종목", len(pr))
 P = SX._panel(pr, dict(zip(lst.Code, lst.Marcap)), None)
+if not DEMO:                                             # 월말 실제 시가총액(KRX) → 다음 월말까지 주가 비율로 연장
+    CPD = universe.CACHE / "capm"; CPD.mkdir(parents=True, exist_ok=True)
+    _ix = P["C"].index
+    _me = [t for t in range(len(_ix) - 1) if _ix[t].month != _ix[t + 1].month]
+
+    def _capm(t):
+        f = CPD / f"{_ix[t]:%Y%m%d}.pkl"
+        if f.exists():
+            return t, pd.read_pickle(f)
+        for a in range(3):
+            try:
+                d_ = src.k.get_market_cap(f"{_ix[t]:%Y%m%d}", market="ALL")["시가총액"]
+                if len(d_) > 1000 and d_.sum() > 0:
+                    d_.to_pickle(f)
+                    return t, d_
+            except Exception as e:
+                log("시총 실패", _ix[t].date(), str(e)[:80]); time.sleep(4)
+        return t, None
+
+    rat = pd.DataFrame(np.nan, index=_ix, columns=P["C"].columns)
+    _okm = 0
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for t, d_ in ex.map(_capm, _me):
+            if d_ is not None:
+                _okm += 1
+                rat.iloc[t] = (d_.reindex(P["C"].columns).astype(float) / P["C"].ffill().iloc[t]).values
+    log("월말 시가총액", _okm, "/", len(_me))
+    assert _okm > len(_me) * .9
+    P["capT"] = P["C"] * rat.ffill()
 X = SX._signals(P)
 C, O, H, L = P["C"], P["O"], P["H"], P["L"]
 Cv, Ov, Hv, Lv = (x.values for x in (C, O, H, L))
