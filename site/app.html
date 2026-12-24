@@ -907,6 +907,7 @@ details.fold{background:none;padding:0;border-top:1px solid var(--line);border-r
 .chrow{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:2px calc(var(--g)*-1) 0;padding:4px var(--g)} .chrow::-webkit-scrollbar{display:none} .chrow .chip{flex:none;height:38px;padding:0 15px;font-size:14px;border-radius:19px}
 .flt{margin-top:18px!important;border-bottom:1px solid var(--line)} .flt[open]{padding-bottom:20px!important} .flt .chip{height:34px;padding:0 13px;font-size:13.5px;border-radius:17px} .flt .btn{height:40px;padding:0 16px;font-size:14px}
 .flt select.in,.hd select.in{width:auto;max-width:100%;height:36px;font-size:14px;border:0;border-radius:10px;background:var(--sunk);color:var(--ink);padding:0 10px} .hd select.in{color:var(--ink-2)}
+@media (max-width:860px){.sh{position:relative;display:block} .sh>.btn{position:absolute;right:0;top:12px} .sh .t{padding-right:104px}}
 @media (max-width:860px){.tbl th,.tbl td{padding-left:5px;padding-right:5px} .tbl th:first-child,.tbl td:first-child{padding-left:0} .tbl th:last-child,.tbl td:last-child{padding-right:0} .tbl .rk{width:26px;text-align:left}}
 @media (min-width:861px){.chrow{flex-wrap:wrap;overflow:visible} #fl,#fx{gap:0 56px}}
 </style>
@@ -1230,7 +1231,7 @@ async function liveLoad() {
   const q = await r.json();
   if (!q?.p || !q.day || q.day < (S.meta?.asof || "")) return false;            // 사이트 데이터보다 오래된 시세는 무시
   if (S.liveT === q.t) return false;
-  for (const [c, [p, pc]] of Object.entries(q.p)) { const s = S.by[c]; if (s && p > 0) { s.price = p; s.pct = pc; s.chg = Math.round(p - p / (1 + pc / 100)); } }
+  for (const [c, [p, pc]] of Object.entries(q.p)) { const s = S.by[c]; if (s && p > 0) { s.price = p; s.pct = pc; s.chg = p - tickR(p / (1 + pc / 100)); } }
   S.liveT = q.t; S.live = q;
   const k = new Date(q.t), hm = `${String(k.getHours()).padStart(2, "0")}:${String(k.getMinutes()).padStart(2, "0")}`;
   $("#asof").textContent = q.close ? `${dt(q.day)} 종가` : `${dt(q.day).slice(5)} ${hm} 시세 (지연)`;
@@ -1251,7 +1252,7 @@ async function boot() {
     Object.assign(S, { meta, market, rec });
     S.more = rest.then(r => { [S.rank, S.pat, S.track, S.th, S.inv, S.fc2, S.curve] = r; });
     S.list = stocks.rows.map(x => Object.fromEntries(stocks.fields.map((k, i) => [k, x[i]])));
-    S.list.forEach(s => { S.by[s.code] = s; s.cho = cho(s.name).replace(/\s/g, ""); s.lname = s.name.toLowerCase().replace(/\s/g, ""); });
+    S.list.forEach(s => { S.by[s.code] = s; if (s.pct != null) s.chg = s.price - tickR(s.price / (1 + s.pct / 100)); s.cho = cho(s.name).replace(/\s/g, ""); s.lname = s.name.toLowerCase().replace(/\s/g, ""); });
     (SX()?.picks || []).forEach((p, i) => { S.pick[p.code] = { ...p, rank: i + 1 }; });
     S.sectors = sectorAgg(S.list);
     $("#asof").textContent = `${dt(S.meta.asof)} 종가`;
@@ -2818,7 +2819,7 @@ async function vStock(code) {
       return `<tr><td class="l num">${dt(r[0].slice(5))}</td><td class="num"><b>${n(r[4])}</b></td><td class="num ${cls(ch)}">${pct(ch)}</td><td class="num hide-m">${n(r[5], 0)}</td>
         <td class="num">${f("외국인")}</td><td class="num">${f("기관합계")}</td><td class="num hide-m">${f("연기금")}</td></tr>`; }).join("")}</tbody></table></div><p class="note" style="padding:8px 16px 12px">최근 20영업일 · 수급 억 원</p>`;
   $("#ksum").innerHTML = kSum(s, d, F);
-  if (d.halt != null) { $("#rets").remove(); $("#rng")?.remove(); }
+  if (d.halt != null) { $("#rets").remove(); $("#rng")?.remove(); if (!d.halt) $("section.ch").hidden = true; }
   $("#indbtn").onclick = () => { const el = $("#indw"), o = el.hidden; el.hidden = !o; $("#indbtn").setAttribute("aria-expanded", o); $("#indbtn").classList.toggle("pri", o); };
   let on = new Set(store.get("ind", DEF_IND).filter(k => k !== "bt")), cum = true;
   const BT = null;
@@ -2949,7 +2950,7 @@ async function vStock(code) {
         lg(c3, `고점 ${n(Math.max(TA.fib.a[1], TA.fib.b[1]))} · 저점 ${n(Math.min(TA.fib.a[1], TA.fib.b[1]))}(네모)`);
       }
     }
-    const fcOn = !!(FC && dly && onA2.has("fc")), fH = FH ? st.fcH : 20;
+    const fcOn = !!(FC && dly && d.halt == null && onA2.has("fc")), fH = FH ? st.fcH : 20;
     if (fcOn) {
       const c0 = O.at(-1)[4], ft = [O.at(-1)[0]], q = FH ? FH[String(fH)] : [...FC.slice(0, 5), null, FC[5]];
       for (let x = new Date(O.at(-1)[0] + "T00:00:00Z"); ft.length <= fH;) { x.setUTCDate(x.getUTCDate() + 1); if (x.getUTCDay() % 6) ft.push(x.toISOString().slice(0, 10)); }
