@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from rebound import RSI_EXIT
+
 COLS = ["date", "code", "name", "rank", "prob", "exp", "src", "ref", "target", "stop",
         "status", "entry", "exit_date", "exit", "ret", "days", "h"]
 OBJ = ("exit_date", "status", "src", "name", "date", "code")
@@ -43,7 +45,7 @@ def add_today(tr: pd.DataFrame, date: str, picks: list, h: int, n: int = 10) -> 
 
 
 def _rule_of(src):
-    if str(src) == "wash":                                   # 급락 반등(rebound.py): 2일 RSI 65 초과 다음 날 시가, 최대 15거래일
+    if str(src) == "wash":                                   # 급락 반등(rebound.py): 2일 RSI가 RSI_EXIT를 넘은 다음 날 시가, 최대 15거래일
         import rebound
         return ("rsi2", rebound.HMAX)
     try:
@@ -89,7 +91,7 @@ def update(tr: pd.DataFrame, prices: dict, cost: float = 0.0025) -> pd.DataFrame
                 hit_s = row.Close <= r.stop
                 hit_t = False
                 if mav is not None and pd.notna(mav.get(t)):
-                    hit_t = mav[t] > 65 if kind == "rsi2" else row.Close > mav[t] if kind == "ma5" else row.Close < mav[t]
+                    hit_t = mav[t] > RSI_EXIT if kind == "rsi2" else row.Close > mav[t] if kind == "ma5" else row.Close < mav[t]
                 if hit_s or hit_t:
                     nxt = after.iloc[k] if k < len(after) else None
                     if nxt is None:
@@ -210,7 +212,7 @@ def exit_signals(tr: pd.DataFrame, prices: dict, lookback_days: int = 120) -> di
                 reason, since = "손절가 이하 종가", t
                 break
             if mav is not None and pd.notna(mav.get(t)):
-                if kind == "rsi2" and mav[t] > 65:
+                if kind == "rsi2" and mav[t] > RSI_EXIT:
                     reason, since = "단기 반등", t
                     break
                 if kind == "ma5" and row.Close > mav[t]:

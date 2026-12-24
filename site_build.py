@@ -759,7 +759,7 @@ def build_trade(src: Source, lst: pd.DataFrame, px: dict, live: bool) -> dict:
     held = {h["code"] for h in V["hold"]}
     kr, cd = tg["kr"], plan.ETF["cd"]
     log(f"    신호 {hist[-1][1]} · 살 종목 {[rows[c]['name'] for c in buy]} · 배분 {[(a['k'], a['w']) for a in V['alloc']]}")
-    return {"asof": days[-1]["date"], "sig": {"now": hist[-1][1], "th": 100, "hist": hist}, "per": round(rebound.PER * 100, 1), "day": rebound.PER_DAY, "slots": rebound.SLOTS,
+    return {"asof": days[-1]["date"], "sig": {"now": hist[-1][1], "th": 100, "hist": hist}, "per": round(rebound.PER * 100, 1), "day": rebound.PER_DAY, "slots": rebound.SLOTS, "rsi": rebound.RSI_EXIT, "hmax": rebound.HMAX,
             "picks": [{**rows[c], "setup": "wash", **({"add": True} if c in more else {})} for c in buy], "near": [r for c, r in rows.items() if c not in buy and c not in held and r["sig"] >= 30][:5],
             "paper": V, "book": {"wash": {"name": "급락 반등"}}, "alloc": V["alloc"],
             "etf": {"on": kr["on"], "code": plan.ETF["kr"][0], "name": plan.ETF["kr"][1], "close": V["alloc"][1]["close"], "r60": kr["r60"], "breadth": kr["breadth"]},
