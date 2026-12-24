@@ -1,6 +1,6 @@
 """웹사이트용 데이터 생성 — site/data/*.json
 
-GitHub Actions가 매일 장 마감 후 실행합니다 (KRX_ID / KRX_PW 는 저장소 Secrets).
+GitHub Actions가 매일 장 마감 후 실행합니다 (한국거래소 통계는 2026-12-25부터 로그인 없이 조회).
   python site_build.py           # 실제 데이터 (KRX 로그인 필요)
   python site_build.py --demo    # 가상 데이터
 """

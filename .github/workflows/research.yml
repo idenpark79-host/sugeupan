@@ -6,6 +6,9 @@ on:
       script:
         description: "실행할 스크립트"
         default: "tools/research_live.py"
+      out:
+        description: "결과를 저장할 브랜치"
+        default: "research-results"
 
 permissions:
   contents: write
@@ -42,8 +45,6 @@ jobs:
           restore-keys: wake-intra-
       - name: 실데이터 검증
         env:
-          KRX_ID: ${{ secrets.KRX_ID }}
-          KRX_PW: ${{ secrets.KRX_PW }}
           NO_FRED: "1"
         run: python ${{ inputs.script || 'tools/research_live.py' }}
       - name: 20년 시세 캐시 저장
@@ -58,13 +59,16 @@ jobs:
         with:
           path: cache_intra
           key: wake-intra-${{ github.run_id }}
-      - name: 결과 저장 (research-results 브랜치)
+      - name: 결과 저장
         if: always()
+        env:
+          OUT: ${{ inputs.out || 'research-results' }}
         run: |
           git config user.name "wake-bot"
           git config user.email "wake-bot@users.noreply.github.com"
-          git checkout --orphan research-results
+          git checkout --orphan result-tmp
           git rm -rf --cached . > /dev/null
           git add -f research/*.json || true
+          git add -f research/*.enc* || true
           git commit -m "연구 결과 $(TZ=Asia/Seoul date '+%F %H:%M')" || exit 0
-          git push -f origin research-results
+          git push -f origin "HEAD:refs/heads/$OUT"

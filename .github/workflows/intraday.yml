@@ -26,9 +26,6 @@ jobs:
           cache-dependency-path: requirements-site.txt
       - run: pip install -r requirements-site.txt
       - name: 시세 스냅샷
-        env:
-          KRX_ID: ${{ secrets.KRX_ID }}
-          KRX_PW: ${{ secrets.KRX_PW }}
         run: python tools/intraday.py
       - name: live 브랜치에 저장
         run: |

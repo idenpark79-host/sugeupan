@@ -149,8 +149,6 @@ if not DEMO:                                             # 월말 실제 시가�
                 d_, _fail = None, _fail + 1
                 log("시총 실패", _fail, _ix[t].date(), str(e)[:60])
                 time.sleep(90)
-                from pykrx.website.comm.auth import build_krx_session, set_auth_session
-                set_auth_session(build_krx_session(os.environ.get("KRX_ID"), os.environ.get("KRX_PW")))
         if d_ is not None:
             _okm += 1
             rat.iloc[t] = (d_.reindex(P["C"].columns).astype(float) / P["C"].ffill().iloc[t]).values

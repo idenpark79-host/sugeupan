@@ -19,12 +19,8 @@ github.com 에서 회원가입 (아이디가 사이트 주소에 들어갑니다
    (안 보이면 Add file → Create new file → 이름 칸에 `.github/workflows/update.yml` 입력 →
    이 폴더의 같은 파일 내용을 복사해 붙여넣고 Commit)
 
-## 4. KRX 계정 등록 (비공개로 안전하게 저장됨)
-Settings → Secrets and variables → Actions → New repository secret
-- Name `KRX_ID` / Secret: data.krx.co.kr 아이디
-- Name `KRX_PW` / Secret: 비밀번호
-
-등록하지 않으면 가상 데이터로 사이트가 만들어집니다.
+## 4. KRX 계정 (이제 필요 없음)
+한국거래소가 2026-12-25부터 통계 조회의 로그인을 없앴습니다. 예전에 등록한 `KRX_ID`, `KRX_PW` 시크릿은 지워도 됩니다.
 
 ## 5. 웹사이트 켜기
 Settings → Pages → Build and deployment → Source: **GitHub Actions**

@@ -32,17 +32,8 @@ jobs:
           path: cache
           key: wake-cache-${{ github.run_id }}
           restore-keys: wake-cache-
-      - name: 데이터 생성
-        env:
-          KRX_ID: ${{ secrets.KRX_ID }}
-          KRX_PW: ${{ secrets.KRX_PW }}
-        run: |
-          if [ -z "$KRX_ID" ]; then
-            echo "KRX_ID 시크릿이 없어 미리보기용 가상 데이터로 생성합니다."
-            python site_build.py --demo
-          else
-            python site_build.py
-          fi
+      - name: 데이터 생성                  # 한국거래소 통계는 2026-12-25부터 로그인 없이 조회
+        run: python site_build.py
       - name: 추천 성적 기록 저장
         run: |
           if [ -f track/picks.csv ]; then
