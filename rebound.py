@@ -2,11 +2,12 @@
 
 20년(2007~2026, 상장폐지 종목 포함) 자료를 하나씩 쪼개 보면 '과매도 반등' 매매의 이익은 거의 전부 시장 전체가 급락한 날에 나오고,
 평소의 과매도 신호는 비용을 빼면 남는 것이 없었다(5일선 위 종목이 30% 이상인 날 평균 0.0~0.2%, 20% 미만인 날 1.2~3.3%).
-그래서 '언제'와 '무엇을'을 함께 배운 모형으로 기대 순수익을 예측하고, 3% 이상일 때만 산다. 근거: tools/rebound_study.py
+그래서 '언제'와 '무엇을'을 함께 배운 모형으로 기대 순수익을 예측하고, 2.75% 이상일 때만 산다(2.5~3.5% 어디든 결과가 비슷한 평평한 구간의 가운데). 근거: tools/rebound_study.py
 
 - 후보: 20일 평균 거래대금 30억 이상, 2일 RSI 10 미만·코너스 RSI 10 미만·20일선 대비 -10% 아래·RSI 30 회복 중 하나
-- 모형: 해마다 그 전 자료로 새로 학습한 LightGBM 3종(시장+종목 둘, 종목만 하나)의 평균(models/rebound_*.txt). 특징 41개 모두 신호일 종가까지 아는 값
-  (모형을 일부러 단순하게 했다. 잎 4~7개짜리가 15~31개짜리보다 두 반쪽 모두에서 나았다)
+- 모형: 해마다 그 전 자료로 새로 학습한 LightGBM의 평균(models/rebound_*.txt). 시장+종목 두 종류와 종목만 한 종류를, 기본 특징(41개)과
+  하루 움직임의 생김새를 더한 특징(54개)으로 각각 만든다. 특징은 모두 신호일 종가까지 아는 값이다
+  (모형을 일부러 단순하게 했다. 잎 4~7개짜리가 15~31개짜리보다, 두 특징 묶음의 평균이 하나씩보다 두 반쪽 모두에서 나았다)
 - 매수: 다음 거래일 시가, 하루 4종목·최대 8종목, 종목당 자산의 5%
 - 매도: 2일 RSI가 65를 넘은 다음 날 시가, 늦어도 15거래일 (재난 대비 -35%)
 """
@@ -15,11 +16,15 @@ from pathlib import Path
 import numpy as np, pandas as pd
 
 ROOT = Path(__file__).parent
-TH, PER, SLOTS, PER_DAY, HMAX, STOP, RSI_EXIT, LIMIT = .03, .05, 8, 4, 15, .35, 65, .03
+TH, PER, SLOTS, PER_DAY, HMAX, STOP, RSI_EXIT, LIMIT = .0275, .05, 8, 4, 15, .35, 65, .03
 MIN_AMT = 3e9
-FEATS = ["m_k5", "m_br5", "m_br", "m_nr2", "m_vix", "m_vixn", "m_k20", "m_k60", "m_k200", "m_kvol", "m_nq5", "f_d5", "f_r5", "f_d20", "f_d200",
+BASE = ["m_k5", "m_br5", "m_br", "m_nr2", "m_vix", "m_vixn", "m_k20", "m_k60", "m_k200", "m_kvol", "m_nq5", "f_d5", "f_r5", "f_d20", "f_d200",
          "f_crsi", "f_rsi2", "f_rsi14", "f_atrp", "f_r120", "f_hi250", "f_lamt", "f_x5", "f_vr", "m_ew5", "m_ew1", "m_ew20", "m_br5_1", "m_wd10",
          "m_br5_m3", "m_disp", "m_k3", "m_kdd", "f_d5v", "f_r5v", "f_d20v", "f_ndn5", "f_x3", "f_lo250", "kq", "up"]
+# 하루 움직임의 생김새: 종가가 그날 어디서 끝났나, 갭과 장중 등락, 한 달 동안 밤사이·장중에 각각 얼마나 움직였나, 변동성, 연속 하락 일수
+SHAPE = ["f_pos", "f_gap", "f_intra", "f_r1v", "f_on20", "f_it20", "f_sd60", "f_max20", "f_streak", "f_d60", "f_r250",
+         "f_lcap", "f_turn"]                                                  # 시가총액, 거래대금 회전율
+FEATS = BASE + SHAPE
 
 
 def rsi(C, n):
@@ -39,27 +44,28 @@ def crsi(C):
     return (rsi(C, 3) + rsi(pd.DataFrame(st, C.index, C.columns), 2) + pr) / 3
 
 
-def panel(prices: dict, days: int = 520) -> dict:
-    """{코드: 일봉} → 최근 days일 표. 거래가 없던 날의 시가·고가·저가는 종가로 채운다."""
+def panel(prices: dict, days: int = 520, shares: dict | None = None) -> dict:
+    """{코드: 일봉} → 최근 days일 표. 거래가 없던 날의 시가·고가·저가는 종가로 채운다. shares: {코드: 상장주식수} → 시가총액."""
     ok = {c: d for c, d in prices.items() if d is not None and len(d) > 30}
     idx = sorted(set().union(*[d.index[-days:] for d in list(ok.values())[:400]]))[-days:]
     idx = pd.DatetimeIndex(idx)
     g = lambda k: pd.DataFrame({c: d[k].reindex(idx) for c, d in ok.items()}, index=idx).astype(float)
     C, O, H, L, V = g("Close"), g("Open"), g("High"), g("Low"), g("Volume")
     C = C.where(C > 0)
-    return {"C": C, "O": O.where(O > 0).fillna(C), "H": H.where(H > 0).fillna(C), "L": L.where(L > 0).fillna(C), "V": V}
+    cap = C * pd.Series(shares or {}, dtype=float).reindex(C.columns)
+    return {"C": C, "O": O.where(O > 0).fillna(C), "H": H.where(H > 0).fillna(C), "L": L.where(L > 0).fillna(C), "V": V, "cap": cap}
 
 
 def features(P: dict, kospi: pd.Series, vix: pd.Series, nasdaq: pd.Series, kosdaq: np.ndarray):
     """모든 (날짜, 종목)의 특징과 후보 여부. vix·nasdaq은 미국 날짜 그대로 넣으면 한국 날짜로 하루 늦춰 쓴다."""
-    C, H, L, V = P["C"], P["H"], P["L"], P["V"]
+    C, O, H, L, V = P["C"], P["O"], P["H"], P["L"], P["V"]
     idx = C.index
-    ma = {n: C.rolling(n, min_periods=n).mean() for n in (5, 20, 200)}
+    ma = {n: C.rolling(n, min_periods=n).mean() for n in (5, 20, 60, 200)}
     amt20 = (C * V).rolling(20, min_periods=15).mean()
     ever = (amt20.max() >= MIN_AMT).values                                    # 한 번이라도 거래대금 기준을 넘은 종목만 시장 통계에 쓴다
     tr = np.fmax(np.fmax((H - L).values, (H - C.shift()).abs().values), (L - C.shift()).abs().values)
     atr = pd.DataFrame(tr, idx, C.columns).rolling(14, min_periods=10).mean()
-    r = {k: C / C.shift(k) - 1 for k in (1, 3, 5, 20, 120)}
+    r = {k: C / C.shift(k) - 1 for k in (1, 3, 5, 20, 120, 250)}
     liq = amt20 >= MIN_AMT
     lq = lambda A: A.where(liq)
     r2, r14, cr = rsi(C, 2), rsi(C, 14), crsi(C)
@@ -69,6 +75,12 @@ def features(P: dict, kospi: pd.Series, vix: pd.Series, nasdaq: pd.Series, kosda
          "ndn5": (r[1] < 0).astype(float).rolling(5).mean(), "lo250": C / L.rolling(250, min_periods=200).min() - 1}
     ap = atrp.where(atrp > 0)
     F["d5v"], F["r5v"], F["d20v"] = F["d5"] / ap, F["r5"] / ap, F["d20"] / ap
+    dn = (r[1] < 0).astype(float)
+    cum = dn.cumsum()
+    F |= {"pos": (C - L) / (H - L).where(H > L), "gap": O / C.shift(1) - 1, "intra": C / O - 1, "r1v": r[1] / ap, "sd60": r[1].rolling(60, min_periods=40).std(),
+          "max20": r[1].rolling(20, min_periods=15).max(), "streak": cum - cum.where(dn == 0).ffill().fillna(0), "d60": C / ma[60] - 1, "r250": r[250],
+          "lcap": np.log(P["cap"].where(P["cap"] > 0)), "turn": np.log(amt20 / P["cap"].where(P["cap"] > 0))}
+    F["on20"], F["it20"] = (F[k].rolling(20, min_periods=15).sum() for k in ("gap", "intra"))
     F["x5"] = r[5].sub(lq(r[5]).mean(axis=1), axis=0)
     ew = {k: lq(r[k]).median(axis=1) for k in (1, 3, 5, 20)}
     F["x3"] = r[3].sub(ew[3], axis=0)

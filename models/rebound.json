@@ -42,7 +42,20 @@
   "f_x3",
   "f_lo250",
   "kq",
-  "up"
+  "up",
+  "f_pos",
+  "f_gap",
+  "f_intra",
+  "f_r1v",
+  "f_on20",
+  "f_it20",
+  "f_sd60",
+  "f_max20",
+  "f_streak",
+  "f_d60",
+  "f_r250",
+  "f_lcap",
+  "f_turn"
  ],
  "threshold": 0.03
 }

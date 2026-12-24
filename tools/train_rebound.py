@@ -7,8 +7,9 @@ import numpy as np, pandas as pd, lightgbm as lgb
 import rebound as R
 
 PARAM = dict(objective="regression", learning_rate=.03, min_data_in_leaf=400, feature_fraction=.5, bagging_fraction=.6, bagging_freq=1, lambda_l2=20, verbose=-1, max_bin=63)
-STOCK = [f for f in R.FEATS if f[:2] != "m_"]
-KINDS = {"full4": (list(R.FEATS), dict(num_leaves=4), 400), "full7": (list(R.FEATS), dict(num_leaves=7), 300), "stock": (STOCK, dict(num_leaves=15), 200)}
+stock = lambda L: [f for f in L if f[:2] != "m_"]
+KINDS = {"full4": (R.BASE, dict(num_leaves=4), 400), "full7": (R.BASE, dict(num_leaves=7), 300), "stock": (stock(R.BASE), dict(num_leaves=15), 200),
+         "shape4": (R.FEATS, dict(num_leaves=4), 400), "shape7": (R.FEATS, dict(num_leaves=7), 300), "shapestock": (stock(R.FEATS), dict(num_leaves=15), 200)}
 
 
 def outcome(P, r2, t, j, sell_t, buy_c=.0005):
@@ -43,7 +44,7 @@ def events(P, K, vix, nasdaq, kq, sell_t, win=1000, warm=270, log=print):
     nd, out, a = len(P["C"]), [], 0
     while a + warm < nd:
         b = min(nd, a + win)
-        Q = {k: P[k].iloc[a:b] for k in ("C", "O", "H", "L", "V")}
+        Q = {k: P[k].iloc[a:b] for k in ("C", "O", "H", "L", "V", "cap")}
         keep = Q["C"].notna().sum() > 30
         cols = np.flatnonzero(keep.values)
         Q = {k: v.iloc[:, cols] for k, v in Q.items()}
@@ -63,7 +64,7 @@ def events(P, K, vix, nasdaq, kq, sell_t, win=1000, warm=270, log=print):
     return T, J, A, y, dy
 
 
-def fit(A, y, t, nd, seeds=2, threads=0):
+def fit(A, y, t, nd, seeds=3, threads=0):
     """[(이름, 모형, 특징 번호)]"""
     ok = np.isfinite(y)
     w = 1 / np.sqrt(np.bincount(t[ok], minlength=nd)[t[ok]])               # 한 날에 몰린 사건의 무게를 줄인다
@@ -77,7 +78,7 @@ def fit(A, y, t, nd, seeds=2, threads=0):
 
 
 def main(S, vix, nasdaq, check=False, dest="models"):
-    P = {k: S.P[k] for k in ("C", "O", "H", "L", "V")}
+    P = {**{k: S.P[k] for k in ("C", "O", "H", "L", "V")}, "cap": S.P["capT"]}
     T, J, A, y, dy = events(P, pd.Series(S.K, S.idx), vix, nasdaq, S.IS_KQ, S.SELL_T, log=S.log)
     S.log("사건", len(T), "평균 순수익", round(float(np.nanmean(y)) * 100, 2))
     res = None

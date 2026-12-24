@@ -127,7 +127,7 @@ class Source:
             for wait in (0, 120, 300, 600):                    # 거래소 로그인이 잠시 막히면 쉬었다가 다시
                 time.sleep(wait)
                 try:
-                    from pykrx import stock
+                    stock = universe.krx()
                     break
                 except Exception as e:
                     log("거래소 접속 실패, 다시 시도", str(e)[:80])
@@ -451,16 +451,13 @@ def build_details(src: Source, lst: pd.DataFrame, detail: list, flowset: set, sc
 
     hists = pmap(get_hist, detail, 8, "시세")
 
-    def get_flow(code):
-        if code in scan_flows:
-            return scan_flows[code].iloc[-130:]
-        if src.demo or src.sample_flow:
-            return src.flow(code, 190).reindex(hists[code].index[-130:]).fillna(0)
-        f = src.flow(code, 190)
-        time.sleep(0.2)
-        return f
-
-    flows = pmap(get_flow, [c for c in detail if c in flowset and c in hists], 4, "수급")
+    want = [c for c in detail if c in flowset and c in hists]
+    if src.demo or src.sample_flow:
+        flows = {c: scan_flows[c].iloc[-130:] if c in scan_flows else src.flow(c, 190).reindex(hists[c].index[-130:]).fillna(0) for c in want}
+    else:
+        more = src.scan_flows({c: hists[c] for c in want if c not in scan_flows}, 1.1)          # 추천 학습에 안 쓰는 종목은 최근 1년만
+        flows = {c: f.iloc[-130:] for c in want if (f := scan_flows.get(c, more.get(c))) is not None}
+    log(f"    수급 {len(flows)}/{len(want)}종목")
     names = dict(zip(lst.Code, lst.Name))
     metrics, views = {}, {}
     ai_today = ai_today or {}
@@ -558,7 +555,7 @@ MET_FIELDS = ["r1w", "r1m", "r3m", "r6m", "r1y", "rsi", "hi52", "lo52", "volr", 
 
 
 SHARE = {"title": "Wake · 오늘 살 것과 팔 것",
-         "desc": "시장이 급락한 날에만 종목을 사고, 평소에는 미국·금·한국 ETF에 나눠 둡니다.",
+         "desc": "급락한 날에만 종목을 사고, 평소에는 미국·금·한국 ETF에 나눠 둡니다.",
          "url": "https://idenpark79-host.github.io/sugeupan/"}
 
 
@@ -718,7 +715,7 @@ def build_trade(src: Source, lst: pd.DataFrame, px: dict, live: bool) -> dict:
     log("급락 반등 신호·모의계좌")
     u = lst[lst.Code.str.endswith("0") & ~lst.Name.str.contains("스팩|리츠")]
     names, mk = dict(zip(u.Code, u.Name)), dict(zip(u.Code, u.Market))
-    P = rebound.panel({c: px[c] for c in u.Code if c in px})
+    P = rebound.panel({c: px[c] for c in u.Code if c in px}, shares={c: m / p for c, m, p in zip(u.Code, u.Marcap, u.Close) if p > 0})
     kospi = src.index("KOSPI", days=900)["Close"].astype(float)
     X = rebound.features(P, kospi, src.us("^VIX"), src.us("^IXIC"), np.array([mk.get(c) == "KOSDAQ" for c in P["C"].columns]))
     days = rebound.today(X, P, names, mk, days=8)
