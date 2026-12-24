@@ -462,10 +462,14 @@ def build_details(src: Source, lst: pd.DataFrame, detail: list, flowset: set, sc
     metrics, views = {}, {}
     ai_today = ai_today or {}
     for code, h in hists.items():
-        full = h[h.Close > 0]
+        full = h[h.Close > 0].copy()
+        still = (full[["Open", "High", "Low"]] <= 0).any(axis=1)                   # 거래가 없던 날의 시가·고가·저가는 0으로 온다
+        for k in ("Open", "High", "Low"):
+            full.loc[still, k] = full.loc[still, "Close"]
         h = full.iloc[-330:]
         if len(h) < 30:
             continue
+        halt = bool((h.Volume.iloc[-5:] <= 0).all())                               # 거래정지
         d = indicators.add_indicators(h)
         metrics[code] = _metrics(d, flows.get(code))
         sigs = None
@@ -479,7 +483,8 @@ def build_details(src: Source, lst: pd.DataFrame, detail: list, flowset: set, sc
             views[code] = vw
         except Exception as e:
             vw = None
-            log("견해 실패", code, e)
+            if not halt and len(h) >= 130:                                          # 멈춘 종목·새로 상장한 종목은 원래 없다
+                log("견해 실패", code, e)
         obj = {"ohlcv": [[t.strftime("%Y-%m-%d"), r2(o), r2(hi), r2(lo), r2(c), int(v)]
                          for t, o, hi, lo, c, v in zip(h.index, h.Open, h.High, h.Low, h.Close, h.Volume)]}
         try:
@@ -506,6 +511,9 @@ def build_details(src: Source, lst: pd.DataFrame, detail: list, flowset: set, sc
             f = flows[code].iloc[-130:]
             obj["flow"] = {"dates": f.index.strftime("%Y-%m-%d").tolist(),
                            **{i: [r2(v / 1e8) for v in f[i]] for i in INV4 + ["투신", "사모", "금융투자", "보험", "은행", "기타법인"] if i in f}}
+        if halt:
+            q = h.index[h.Volume > 0]
+            obj["halt"] = q[-1].strftime("%Y-%m-%d") if len(q) else ""
         if vw:
             obj["view"] = vw
         if sigs:
