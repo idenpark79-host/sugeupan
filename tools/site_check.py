@@ -17,7 +17,7 @@ async def main():
     out, shots = {}, {}
     async with async_playwright() as p:
         b = await p.chromium.launch(channel="chrome")
-        for w, th in ((390, "light"), (1280, "dark")):
+        for w, th in ((390, "light"), (1280, "light")):
             c = await b.new_context(viewport={"width": w, "height": 844 if w < 600 else 900}, color_scheme=th, device_scale_factor=1.5 if w < 600 else 1)
             for h in PAGES:
                 pg = await c.new_page()
@@ -31,8 +31,8 @@ async def main():
                 x = {"over": t[0], "h1": t[1][:60], "len": t[2], "asof": t[3], "err": E[:4], "fail": F[:4]}
                 if w < 600:
                     x["text"] = (await pg.evaluate("(document.querySelector('#view') || document.body).innerText"))[:1500]
-                    if h in SHOT:
-                        shots[h] = base64.b64encode(await pg.screenshot(type="jpeg", quality=62, full_page=True)).decode()
+                if h in SHOT:
+                    shots[h if w < 600 else h + "@pc"] = base64.b64encode(await pg.screenshot(type="jpeg", quality=62, full_page=True)).decode()
                 out[f"{h}@{w}"] = x
                 print(h, w, {k: v for k, v in x.items() if k != "text"}, flush=True)
                 await pg.close()
